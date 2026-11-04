@@ -42,7 +42,7 @@ jobs:
       - if: runner.os != 'macOS'
         run: go build -tags "desktop,production" .
   security:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -63,4 +63,5 @@ jobs:
         working-directory: frontend
       - run: npm ci && npm audit --audit-level=high
         working-directory: web
+
 
