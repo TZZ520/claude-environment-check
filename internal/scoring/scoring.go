@@ -41,32 +41,21 @@ func Apply(r *model.Report) {
 	}
 	if effective != nil && effective.CountryCode == "CN" {
 		risk += 55
-		r.Evidence = append(r.Evidence, model.Evidence{Kind: "observed", Message: "Effective egress geolocates to Mainland China", Impact: 55, Confidence: "high", CheckID: "route.environment"})
+		r.Evidence = append(r.Evidence, model.Evidence{Kind: "inference", Message: "IP geolocation provider reports Mainland China; IP geolocation does not establish physical location", Impact: 55, Confidence: "medium", CheckID: "route.environment"})
 	}
 	if direct != nil && effective != nil && direct.CountryCode == "CN" && effective.CountryCode != "" && effective.CountryCode != "CN" && direct.PublicIP != effective.PublicIP {
 		risk += 25
 		r.Evidence = append(r.Evidence, model.Evidence{Kind: "inference", Message: "Direct egress is in Mainland China while the routed egress differs", Impact: 25, Confidence: "medium", CheckID: "route.consistency"})
 	}
 	for _, c := range r.Checks {
-		if c.ID == "anthropic.access" && c.Status == model.Fail {
-			msg := strings.ToLower(c.Summary)
-			if strings.Contains(msg, "451") || strings.Contains(msg, "region") || strings.Contains(msg, "country") {
-				risk += 30
-				r.Evidence = append(r.Evidence, model.Evidence{Kind: "observed", Message: "Anthropic endpoint returned an explicit region-related denial", Impact: 30, Confidence: "high", CheckID: c.ID})
-			}
-		}
 		if c.ID == "system.readiness" {
 			if signals := evidenceStringSlice(c.Evidence, "mainland_device_signals"); len(signals) > 0 {
 				risk += 45
-				r.Evidence = append(r.Evidence, model.Evidence{Kind: "observed", Message: "Device-side signals match Mainland China target-risk profile", Impact: 45, Confidence: "high", CheckID: c.ID})
+				r.Evidence = append(r.Evidence, model.Evidence{Kind: "inference", Message: "Device settings contain regional indicators; they do not establish physical location or account risk", Impact: 45, Confidence: "low", CheckID: c.ID})
 				if r.CompatibilityScore > 59 {
 					r.CompatibilityScore = 59
 				}
 			}
-		}
-		if c.ID == "egress.ip_type" && c.Status == model.Fail {
-			risk += 20
-			r.Evidence = append(r.Evidence, model.Evidence{Kind: "inference", Message: "Current egress IP is not confirmed as residential/static", Impact: 20, Confidence: "medium", CheckID: c.ID})
 		}
 	}
 
@@ -86,11 +75,11 @@ func Apply(r *model.Report) {
 	}
 
 	r.RegionExposureScore = clamp(risk)
-	if r.CompatibilityScore < 70 {
-		r.Recommendations = append(r.Recommendations, "Review failed endpoint, DNS, certificate, proxy, and device-region checks before using Claude Code.")
-	}
-	if r.RegionExposureScore >= 35 {
-		r.Recommendations = append(r.Recommendations, "Review Anthropic's supported-location policy and use only organization-approved network configurations.")
+	for _, c := range r.Checks {
+		if c.Status == model.Fail || c.Status == model.Warn {
+			r.Recommendations = append(r.Recommendations, "Review the reported connectivity and configuration checks; an HTTP error alone does not establish account risk or eligibility.")
+			break
+		}
 	}
 }
 

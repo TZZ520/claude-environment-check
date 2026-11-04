@@ -29,7 +29,7 @@ export async function scanEnvironment(opts: ScanOptions): Promise<Report> {
       checks.push(unknown('tls.web_probe', 'tls', '浏览器 TLS 指纹观察', '没有可用 Probe，无法观察 TLS 指纹。', 10, probe))
     }
   } else {
-    checks.push(unknown('route.web_probe', 'proxy', '网页观察到的公网出口', '未填写 Probe 地址，网页只能使用公开回退服务做有限检测。', 20, 'browser'))
+    checks.push(unknown('route.web_probe', 'proxy', '网页观察到的公网出口', '未填写 Probe 地址；如需有限公网 IP 查询，可选择公开回退服务。', 20, 'browser'))
     checks.push(unknown('tls.web_probe', 'tls', '浏览器 TLS 指纹观察', '未填写 Probe 地址，无法观察 TLS 指纹。', 10, 'browser'))
   }
 
@@ -67,17 +67,17 @@ export async function scanEnvironment(opts: ScanOptions): Promise<Report> {
   const scores = calculateScore(checks, routes, platform, evidence)
   const limitations = [
     '网页版不能读取系统代理/PAC、本机 DNS 配置、CA 证书库、Claude Code 安装状态或 CLI 登录状态。',
-    'Claude 官方服务检测使用浏览器 no-cors 请求，只判断基础连通性，无法读取真实 HTTP 状态码。',
+    'Claude 官方服务检测使用浏览器 no-cors 请求，无法读取 HTTP 状态或内容，不能确认接口可用。',
     'TLS/JA3 只代表浏览器访问 Probe 时的观测结果，不代表 Claude Code 客户端。'
   ]
   const recommendations = []
-  if (scores.compatibility_score < 70) recommendations.push('建议先查看红色/黄色项目，尤其是电脑地区环境、出口 IP 类型、DNS、WebSocket 和 Claude 官方服务连通性。')
-  if (scores.region_exposure_score >= 50) recommendations.push('当前出现较明显中国大陆相关信号；请查看 Anthropic 官方支持地区政策，并只使用合规网络配置。')
+  recommendations.push('请检查失败或未完成的连接项目；语言、时区和 IP 数据不能证明实际所在地或账号状态。')
+  recommendations.push('请以 Anthropic 官方支持地区与账号政策为准；本工具无法预测平台风控结果。')
   recommendations.push(...limitations)
 
   return {
     schema_version: '1.0.0',
-    tool_version: '0.1.0-web',
+    tool_version: '0.2.0-web',
     rules_version: '2026.07.04-web',
     generated_at: new Date().toISOString(),
     duration_ms: Date.now() - started,
@@ -90,7 +90,7 @@ export async function scanEnvironment(opts: ScanOptions): Promise<Report> {
     evidence,
     recommendations,
     privacy_redactions: ['API Key、代理密码、本机文件不会被网页读取或写入报告。'],
-    metadata: { mode: 'standalone-web', limitations }
+    metadata: { mode: 'standalone-web', limitations, legacy_score_notice: 'compatibility_score 和 region_exposure_score 是旧版启发式指数，不是概率，不能用于判断账号或平台风控；界面已停止展示。' }
   }
 }
 
@@ -121,9 +121,7 @@ function collectPlatform(): Record<string, unknown> {
 function browserProfileCheck(platform: Record<string, unknown>): Check {
   const cn = mainlandSignals(platform)
   const us = targetSignals(platform)
-  if (cn.length) return check('browser.region_profile', 'system', '浏览器地区环境匹配', 'fail', '浏览器侧出现中国大陆相关语言、时区或格式信号。', 20, true, 'browser Intl/Navigator', { mainland_device_signals: cn, platform })
-  if (us.length >= 2) return check('browser.region_profile', 'system', '浏览器地区环境匹配', 'pass', '浏览器语言和时区更接近目标环境。', 20, true, 'browser Intl/Navigator', { target_device_signals: us, platform })
-  return check('browser.region_profile', 'system', '浏览器地区环境匹配', 'warn', '没有明显中国大陆信号，但也没有完全匹配目标环境。', 20, true, 'browser Intl/Navigator', { target_device_signals: us, platform })
+  return check('browser.region_profile', 'system', '浏览器地区设置（仅供参考）', 'unknown', '已读取浏览器语言和时区设置；这些设置不能证明实际所在地，也不能判断账号风控。', 20, true, 'browser Intl/Navigator', { mainland_device_signals: cn, target_device_signals: us, platform })
 }
 
 async function createSession(probe: string): Promise<ProbeSession> {
@@ -160,7 +158,7 @@ async function websocketCheck(probe: string, token: string, httpIP: string | und
     const data = await withTimeout(openWS(url), timeoutMs, 'WebSocket 超时') as Record<string, unknown>
     const ip = String(data.ip || '')
     const same = Boolean(ip && httpIP && ip === httpIP)
-    return { ip, check: check('websocket.web_probe', 'websocket', 'WebSocket 出口观察', ip ? (same || !httpIP ? 'pass' : 'warn') : 'unknown', ip ? (same ? 'WebSocket 与 HTTP 出口一致。' : 'WebSocket 与 HTTP 出口不一致或无法比较。') : 'WebSocket 没有返回出口。', 10, Boolean(ip), probe, { websocket_ip: ip, http_ip: httpIP || '', same_exit: same }, Date.now() - started) }
+    return { ip, check: check('websocket.web_probe', 'websocket', 'WebSocket 出口观察', ip ? (!httpIP ? 'unknown' : same ? 'pass' : 'warn') : 'unknown', ip ? (same ? 'WebSocket 与 HTTP 出口一致。' : 'WebSocket 与 HTTP 出口不一致或无法比较。') : 'WebSocket 没有返回出口。', 10, Boolean(ip), probe, { websocket_ip: ip, http_ip: httpIP || '', same_exit: same }, Date.now() - started) }
   } catch (err) {
     return { check: unknown('websocket.web_probe', 'websocket', 'WebSocket 出口观察', 'WebSocket 连接失败：' + errorText(err), 10, probe) }
   }
@@ -185,7 +183,7 @@ async function dnsCheck(probe: string, session: ProbeSession, timeoutMs: number)
     if (!r.ok) throw new Error('HTTP ' + r.status)
     const j = await r.json() as DNSObserve
     const observed = Boolean(j.observed && j.resolver_ip)
-    const status: Status = observed ? (String(j.country_code || '').toUpperCase() === 'CN' ? 'fail' : 'pass') : 'unknown'
+    const status: Status = observed ? 'pass' : 'unknown'
     return check('dns.web_probe', 'dns', 'DNS 解析出口观察', status, observed ? '权威 DNS 看到解析器出口：' + j.resolver_ip + ' ' + (j.country_code || '') : '权威 DNS 没有收到本次浏览器触发的解析记录。', 10, observed, probe, j as Record<string, unknown>)
   } catch (err) {
     return unknown('dns.web_probe', 'dns', 'DNS 解析出口观察', 'DNS 观察失败：' + errorText(err), 10, probe)
@@ -207,25 +205,25 @@ async function anthropicCheck(timeoutMs: number): Promise<Check> {
   const started = Date.now()
   try {
     const r = await withTimeout(fetch('https://api.anthropic.com/', { mode: 'no-cors', cache: 'no-store' }), timeoutMs, 'Claude 官方服务请求超时')
-    return check('anthropic.web_access', 'network', 'Claude 官方服务基础连通性', 'pass', '浏览器完成 no-cors 请求，说明 DNS/TCP/TLS 基础链路大概率可用；网页无法读取真实 HTTP 状态码。', 25, true, 'api.anthropic.com no-cors', { response_type: r.type }, Date.now() - started)
+    return check('anthropic.web_access', 'network', 'Claude 官方服务基础连通性', 'unknown', '浏览器请求已返回，但 no-cors 无法读取 HTTP 状态或响应内容，不能确认接口可用或账号状态。', 25, true, 'api.anthropic.com no-cors', { response_type: r.type }, Date.now() - started)
   } catch (err) {
     return check('anthropic.web_access', 'network', 'Claude 官方服务基础连通性', 'fail', '浏览器无法完成到 api.anthropic.com 的基础请求：' + errorText(err), 25, true, 'api.anthropic.com no-cors', { error: errorText(err) }, Date.now() - started)
   }
 }
 
 function ipTypeCheck(route?: Route): Check {
-  if (!route?.public_ip) return unknown('egress.ip_type', 'proxy', '当前出口 IP 类型', '没有测到公网出口，无法判断是否为住宅静态 IP。', 15, 'browser')
-  const cls = classifyIP([route.organization, route.asn, route.source].join(' '))
-  return check('egress.ip_type', 'proxy', '当前代理/VPN 出口 IP 类型', cls.residential ? 'pass' : 'fail', cls.residential ? '当前出口更像住宅运营商/静态住宅 IP。' : '当前出口未确认是住宅静态 IP，或更像公用机房/云/VPN/代理出口。', 15, true, route.source || 'browser', { route, classification: cls })
+  if (!route?.public_ip) return unknown('egress.ip_type', 'proxy', '当前出口 IP 类型', '没有测到公网出口，无法判断 IP 类型。', 15, 'browser')
+  const cls = classifyIP([route.organization, route.asn].join(' '))
+  return check('egress.ip_type', 'proxy', '出口运营商类型线索', 'unknown', '运营商名称仅可作为参考，无法确认住宅属性、静态分配或平台风控状态。', 15, true, route.source || 'browser', { route, classification: cls })
 }
 
-function classifyIP(s: string): { residential: boolean; reason: string } {
+function classifyIP(s: string): { category: string; reason: string } {
   const t = s.toLowerCase()
   const bad = ['amazon','aws','google cloud','microsoft','azure','digitalocean','linode','akamai','ovh','hetzner','vultr','oracle cloud','cloudflare','datacenter','data center','hosting','colo','vpn','proxy','tor','leaseweb','contabo']
-  if (bad.some(x => t.includes(x))) return { residential: false, reason: '云服务器、机房、VPN、代理或共享托管特征' }
+  if (bad.some(x => t.includes(x))) return { category: 'provider_name_hosting_indicator', reason: '名称包含托管服务相关关键词，类型待确认' }
   const good = ['comcast','charter','spectrum','verizon','at&t','cox','frontier','centurylink','bt broadband','deutsche telekom','orange','telefonica','vodafone','telstra','bell canada','rogers','xfinity','residential','broadband','cable','fiber']
-  if (good.some(x => t.includes(x))) return { residential: true, reason: '消费级宽带/住宅运营商特征' }
-  return { residential: false, reason: '无法明确确认是住宅静态 IP' }
+  if (good.some(x => t.includes(x))) return { category: 'provider_name_isp_indicator', reason: '名称包含运营商相关关键词，类型待确认' }
+  return { category: 'unknown', reason: '没有足够信息确定 IP 类型' }
 }
 
 function calculateScore(checks: Check[], routes: Route[], platform: Record<string, unknown>, evidence: Evidence[]) {
@@ -242,13 +240,12 @@ function calculateScore(checks: Check[], routes: Route[], platform: Record<strin
   const route = routes[0]
   if (route?.country_code?.toUpperCase() === 'CN') {
     risk += 55
-    evidence.push({ kind: 'observed', message: '浏览器观察到的公网出口位于中国大陆。', impact: 55, confidence: 'high', check_id: 'route.web_probe' })
+    evidence.push({ kind: 'observed', message: 'IP 查询来源将出口归属标记为中国大陆；这不能证明实际所在地。', impact: 55, confidence: 'low', check_id: 'route.web_probe' })
   }
   const cn = mainlandSignals(platform)
   if (cn.length) {
     risk += 45
-    compatibility = Math.min(compatibility, 59)
-    evidence.push({ kind: 'observed', message: '浏览器语言、时区或格式包含中国大陆相关信号。', impact: 45, confidence: 'high', check_id: 'browser.region_profile' })
+    evidence.push({ kind: 'observed', message: '浏览器语言或时区包含相关设置；无法证明实际所在地。', impact: 45, confidence: 'low', check_id: 'browser.region_profile' })
   }
   if (checks.find(c => c.id === 'dns.web_probe')?.status === 'fail') risk += 25
   if (checks.find(c => c.id === 'egress.ip_type')?.status === 'fail') risk += 20
@@ -258,7 +255,7 @@ function calculateScore(checks: Check[], routes: Route[], platform: Record<strin
 function mainlandSignals(p: Record<string, unknown>) {
   const text = [p.timezone, p.utc_offset, p.locale, p.system_locale, ...(Array.isArray(p.user_languages) ? p.user_languages : [])].join(' ').toLowerCase()
   const out = []
-  if (text.includes('asia/shanghai') || text.includes('+08:00')) out.push('时区或 UTC 偏移接近中国大陆常见设置')
+  if (text.includes('asia/shanghai') || text.includes('+08:00')) out.push('时区或 UTC 偏移包含中国大陆常见设置；该偏移也被其他地区使用')
   if (/(zh-cn|zh_cn|zh-hans-cn|zh_hans_cn|zh-hans|simplified|chs)/.test(text)) out.push('浏览器语言/地区包含中国大陆标记')
   return out
 }

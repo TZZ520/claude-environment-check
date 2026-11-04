@@ -47,7 +47,7 @@ func scan(args []string) {
 	noFallback := fs.Bool("no-public-fallback", false, "disable public IP/DoH fallback services")
 	_ = fs.Parse(args)
 	r := scanner.New().Scan(context.Background(), model.ScanOptions{Profile: *profile, ProbeURL: *probe, TimeoutSeconds: *timeout, PublicFallback: !*noFallback, Authenticated: *authenticated, RunDoctor: *doctor})
-	fmt.Printf("\nClaude Environment Check (Unofficial)\nCompatibility: %d%%  Region exposure: %d%%  Coverage: %d%%\n\n", r.CompatibilityScore, r.RegionExposureScore, r.Coverage)
+	fmt.Printf("\nClaude Environment Check (非官方)\n检测覆盖率: %d%%\n旧版 JSON 中的自定义评分不是成功概率或平台风控结果。\n\n", r.Coverage)
 	for _, c := range r.Checks {
 		fmt.Printf("%-7s %-24s %s\n", c.Status, c.Title, c.Summary)
 	}

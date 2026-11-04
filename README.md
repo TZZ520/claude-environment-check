@@ -2,7 +2,7 @@
 
 > 默认中文说明。English version: [README.en.md](docs/README.en.md)
 
-**Claude Environment Check** 是一个面向 **Claude Code / Anthropic** 使用环境的非官方诊断工具，重点帮助中国大陆用户检查：当前电脑、浏览器、网络、代理/VPN、DNS、TLS、WebSocket、公网出口 IP、时区语言等信号，是否可能导致 Claude Code 无法正常连接、被地区限制、被环境识别、被误判为中国大陆环境，或者存在账号环境风险。
+**Claude Environment Check** 是面向 **Claude Code / Anthropic** 的非官方环境诊断工具，用于检查本地网络、代理、DNS、TLS、WebSocket 和客户端配置等可观测信息，帮助排查连接问题。
 
 本项目包含两个版本：
 
@@ -10,6 +10,8 @@
 - **独立网页版**：打开网址即可检测，适合快速自测浏览器和当前网络出口，但权限有限。
 
 > 说明：本项目不声称掌握 Anthropic 内部风控算法，只展示可观测事实和保守启发式判断。它不是绕过工具，不提供违规规避教程。
+
+Anthropic 使用 IP 和其他信号推断国家或地区；这些安全和反滥用检查不能通过本工具关闭。能连接服务、某种 IP 类型或本工具的分数，都不能证明账号安全、所在地符合要求或不会触发审核。Claude 的地区政策以[官方支持地区列表](https://support.claude.com/en/articles/8461763-where-can-i-access-claude)为准，误判可参照[官方申诉说明](https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals)。
 
 ---
 
@@ -52,12 +54,12 @@ build/bin/probe-server.exe
 - Claude Code 中国大陆能不能用？
 - Claude Code 连不上、黑屏、卡住、请求失败怎么办？
 - Anthropic / Claude Code 是否识别中国地区？
-- 我的 VPN / 代理节点是否适合 Claude Code？
-- DNS 是否泄漏到中国大陆解析器？
-- 当前公网 IP 是住宅 IP、机房 IP、公共云 IP 还是高风险代理？
-- 时区、系统语言、浏览器语言是否会暴露中国大陆使用习惯？
+- 本机代理设置是否与 Claude Code 的网络配置兼容？
+- 当前 DNS 和公网出口有哪些可观察线索？
+- 第三方服务如何分类当前公网 IP（结果仅供参考）？
+- 本机和浏览器报告了哪些时区、语言和区域信息？
 - Anthropic API 是否能正常连接？
-- Claude Code 环境匹配度和大陆环境暴露风险分别是多少？
+- 哪些检查已完成，哪些结果仍未知？
 
 ---
 
@@ -80,25 +82,16 @@ build/bin/probe-server.exe
 - 浏览器语言、时区、UTC 偏移、日期/数字格式、平台信息。
 - 浏览器访问 Anthropic 端点的基础连通性。
 - 当前公网出口 IP。
-- WebSocket 出口一致性。
+- 在有可用 Probe 时观察 WebSocket 出口信息。
 - 浏览器连接 Probe 时的 TLS / JA3 观测。
 - 通过一次性 DNS token 观察 DNS 解析器出口。
-- IP 类型风险：仅明确住宅/静态住宅倾向时通过；机房、公有云、VPN、共享代理、移动网络、未知类型均提示风险。
+- IP 类型：第三方服务提供的参考分类，可能不准确或未知；不代表平台实际的风控判断。
 
 ---
 
 ## 评分说明
 
-软件会显示三个核心结果：
-
-1. **顺利使用可能性**  
-   当前环境与目标 Claude Code 使用环境的匹配程度。分数越高，越接近“看起来正常”的使用环境。
-
-2. **大陆环境暴露可能性**  
-   当前出口 IP、DNS、语言、时区、系统/浏览器习惯等信号，看起来像中国大陆环境的程度。分数越高，风险越高。
-
-3. **检测完整度**  
-   本次实际完成了多少检查。测不到的项目会标记为“未知”并降低完整度，不会假装通过。
+界面展示检测覆盖率及各项检查结果；测不到的项目会标记为未知。为兼容旧版，部分 JSON 报告仍含自定义评分字段，但它们并非经过校准的概率，也不代表实际所在地、平台风控结果或账号安全。请以每项检测的事实和局限为准。
 
 ---
 
@@ -117,6 +110,19 @@ build/bin/probe-server.exe
 - 未经用户操作安装后台服务。
 
 导出的报告可能包含公网 IP、国家/ASN、浏览器语言、时区和网络诊断证据。分享前请自行检查。
+
+部分检测会连接 Anthropic、第三方 IP/DNS/WebSocket 服务或用户配置的 Probe，相关服务可观察到请求的网络来源。运行前请阅读 [PRIVACY.md](PRIVACY.md)，对外分享报告前检查敏感信息。
+
+## 资料与排查依据
+
+官方资料核查日期：2026-11-05；平台文档和政策可能变动，使用时以原文为准。
+
+- [位置数据与安全检查](https://privacy.claude.com/en/articles/11186740-does-claude-use-my-location)：平台使用 IP 和其他信号估计国家或地区，并进行安全检查。
+- [Claude Code 网络配置](https://code.claude.com/docs/en/network-config)：查看 HTTPS_PROXY、HTTP_PROXY、NO_PROXY 和企业证书配置，以及当前支持范围。
+- [Claude API 错误](https://platform.claude.com/docs/en/api/errors)：认证、权限、限流和服务错误应分别排查，HTTP 状态码本身不能证明账号遭到风控。
+- [Claude Code 数据使用](https://code.claude.com/docs/en/data-usage)：遥测选项和平台安全检查是不同事项，关闭非必要流量可能影响部分功能。
+
+可执行的验证步骤和证据边界见 [验证说明](docs/verification.md)。
 
 ---
 

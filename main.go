@@ -79,7 +79,7 @@ func writeStartupError(message string) string {
 	dir := filepath.Join(base, "ClaudeEnvironmentCheck")
 	_ = os.MkdirAll(dir, 0700)
 	path := filepath.Join(dir, "startup.log")
-	entry := fmt.Sprintf("[%s] version=0.1.0\n%s\n\n", time.Now().Format(time.RFC3339), message)
+	entry := fmt.Sprintf("[%s] version=0.2.0\n%s\n\n", time.Now().Format(time.RFC3339), message)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err == nil {
 		_, _ = f.WriteString(entry)

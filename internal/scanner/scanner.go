@@ -27,6 +27,7 @@ import (
 	"claude-environment-check/internal/redact"
 	"claude-environment-check/internal/scoring"
 	"github.com/gorilla/websocket"
+	"golang.org/x/net/http/httpproxy"
 )
 
 type Scanner struct{ now func() time.Time }
@@ -60,7 +61,7 @@ func (s *Scanner) Scan(ctx context.Context, opts model.ScanOptions) model.Report
 		GeneratedAt: started.UTC(), Platform: collectPlatform(),
 		Routes: []model.Route{}, Checks: []model.Check{}, Evidence: []model.Evidence{}, Recommendations: []string{},
 		PrivacyRedactions: []string{"proxy credentials", "Authorization", "x-api-key", "API keys and tokens"},
-		Metadata:          map[string]any{"unofficial": true, "disclaimer": "Heuristic diagnostics; not Anthropic's private detection logic."},
+		Metadata:          map[string]any{"unofficial": true, "disclaimer": "Heuristic diagnostics; not Anthropic's private detection logic.", "legacy_score_notice": "compatibility_score and region_exposure_score are deprecated legacy heuristic indices, not probabilities or a determination of account status or provider risk controls."},
 	}
 
 	type routeResult struct {
@@ -98,6 +99,7 @@ func (s *Scanner) Scan(ctx context.Context, opts model.ScanOptions) model.Report
 	}
 	sort.Slice(r.Routes, func(i, j int) bool { return r.Routes[i].Name < r.Routes[j].Name })
 	r.Checks = append(r.Checks, systemCheck(r.Platform))
+	r.Checks = append(r.Checks, networkConfigCheck())
 	r.Checks = append(r.Checks, egressIPTypeCheck(r.Routes))
 	r.Checks = append(r.Checks, collapse("anthropic.access", "network", "Anthropic API accessibility", 25, endpointChecks))
 	r.Checks = append(r.Checks, collapse("tls.integrity", "tls", "TLS negotiation and certificate", 15, tlsChecks))
@@ -118,6 +120,7 @@ func (s *Scanner) Scan(ctx context.Context, opts model.ScanOptions) model.Report
 type routeSpec struct {
 	name     string
 	proxyURL *url.URL
+	proxy    func(*http.Request) (*url.URL, error)
 }
 
 func routeSpecs(profile string) []routeSpec {
@@ -125,12 +128,22 @@ func routeSpecs(profile string) []routeSpec {
 	if profile == "direct" {
 		return []routeSpec{direct}
 	}
-	raw := firstEnv("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy")
-	var p *url.URL
-	if raw != "" {
-		p, _ = url.Parse(raw)
+	// Snapshot environment settings once per scan; select a route for each URL
+	// so HTTPS_PROXY, HTTP_PROXY and NO_PROXY apply to the actual destination.
+	proxyForURL := httpproxy.FromEnvironment().ProxyFunc()
+	proxy := func(req *http.Request) (*url.URL, error) {
+		u := *req.URL
+		if u.Scheme == "wss" {
+			u.Scheme = "https"
+		}
+		if u.Scheme == "ws" {
+			u.Scheme = "http"
+		}
+		return proxyForURL(&u)
 	}
-	env := routeSpec{name: "environment", proxyURL: p}
+	req, _ := http.NewRequest(http.MethodGet, "https://api.anthropic.com/", nil)
+	p, _ := proxy(req)
+	env := routeSpec{name: "environment", proxyURL: p, proxy: proxy}
 	if profile == "system-proxy" {
 		return []routeSpec{env}
 	}
@@ -142,8 +155,8 @@ func makeClient(spec routeSpec, timeout time.Duration) *http.Client {
 		Proxy: nil, DialContext: (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout: timeout, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, ForceAttemptHTTP2: true,
 	}
-	if spec.proxyURL != nil {
-		tr.Proxy = http.ProxyURL(spec.proxyURL)
+	if spec.proxy != nil {
+		tr.Proxy = spec.proxy
 	}
 	return &http.Client{Transport: tr, Timeout: timeout}
 }
@@ -261,7 +274,10 @@ type probeObservation struct {
 
 func probeObserve(ctx context.Context, client *http.Client, base string) (probeObservation, error) {
 	base = strings.TrimRight(base, "/")
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/session", bytes.NewReader([]byte(`{}`)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/session", bytes.NewReader([]byte(`{}`)))
+	if err != nil || req.URL.Host == "" || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
+		return probeObservation{}, errors.New("invalid probe URL: expected an absolute HTTP(S) URL")
+	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
@@ -339,7 +355,6 @@ func inspectAnthropic(ctx context.Context, client *http.Client, route string) (m
 	attempts := map[string]any{}
 	var tlsState *tls.ConnectionState
 	pass, warn, fail := 0, 0, 0
-	regionDenied := false
 	var summaries []string
 	for _, ep := range endpoints {
 		req, _ := http.NewRequestWithContext(ctx, ep.method, ep.url, nil)
@@ -361,20 +376,15 @@ func inspectAnthropic(ctx context.Context, client *http.Client, route string) (m
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		_ = resp.Body.Close()
-		bodyText := strings.ToLower(string(body))
+		_ = body // Response content may contain sensitive information; do not store it.
 		status := resp.StatusCode
-		attempts[ep.name] = map[string]any{"status": status}
+		category := classifyEndpointStatus(status)
+		attempts[ep.name] = map[string]any{"status": status, "interpretation": category}
 		summaries = append(summaries, fmt.Sprintf("%s HTTP %d", ep.name, status))
-		switch {
-		case status == 451:
-			fail++
-			regionDenied = true
-		case status == 403 && containsRegion(bodyText):
-			fail++
-			regionDenied = true
-		case status == 403:
+		switch category {
+		case "limited":
 			warn++
-		case status >= 200 && status < 500:
+		case "reachable":
 			pass++
 		default:
 			fail++
@@ -392,9 +402,7 @@ func inspectAnthropic(ctx context.Context, client *http.Client, route string) (m
 	default:
 		c.Status = model.Unknown
 	}
-	if regionDenied {
-		c.Summary = "Anthropic endpoint returned explicit region/country denial: " + strings.Join(summaries, "; ")
-	} else if fail > 0 && pass == 0 && warn == 0 {
+	if fail > 0 && pass == 0 && warn == 0 {
 		c.Summary = "All Anthropic endpoint methods failed: " + strings.Join(summaries, "; ")
 	} else {
 		c.Summary = fmt.Sprintf("Anthropic endpoint methods: %d OK, %d limited, %d failed", pass, warn, fail)
@@ -410,6 +418,18 @@ func inspectAnthropic(ctx context.Context, client *http.Client, route string) (m
 		tc.Evidence = map[string]any{"tls": info}
 	}
 	return c, tc
+}
+
+// This is a connectivity observation, not an inference about account standing.
+func classifyEndpointStatus(status int) string {
+	switch {
+	case status == http.StatusForbidden || status == http.StatusTooManyRequests || status == http.StatusUnavailableForLegalReasons:
+		return "limited"
+	case status >= 200 && status < 500:
+		return "reachable"
+	default:
+		return "failed"
+	}
 }
 
 func tlsInfo(cs *tls.ConnectionState) model.TLSInfo {
@@ -428,8 +448,8 @@ func tlsInfo(cs *tls.ConnectionState) model.TLSInfo {
 func inspectWebSocket(ctx context.Context, spec routeSpec, timeout time.Duration) model.Check {
 	start := time.Now()
 	d := websocket.Dialer{HandshakeTimeout: timeout, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
-	if spec.proxyURL != nil {
-		d.Proxy = http.ProxyURL(spec.proxyURL)
+	if spec.proxy != nil {
+		d.Proxy = spec.proxy
 	}
 	endpoints := []string{
 		"wss://ws.postman-echo.com/raw",
@@ -585,12 +605,11 @@ func routeConsistency(routes []model.Route) model.Check {
 }
 
 func egressIPTypeCheck(routes []model.Route) model.Check {
-	c := model.Check{ID: "egress.ip_type", Category: "proxy", Title: "Egress IP type", Weight: 10, Observed: true, Evidence: map[string]any{"rule": "Only residential/static-leaning ISP exits pass; datacenter/VPN/shared/unknown exits are treated as threat."}}
+	c := model.Check{ID: "egress.ip_type", Category: "proxy", Title: "Egress organization indicators", Weight: 10, Observed: true, Status: model.Unknown, Evidence: map[string]any{"rule": "Organization-name keywords are weak indicators; they cannot establish IP type, account risk, or static assignment."}}
 	r := effectiveRoute(routes)
 	if r == nil || r.PublicIP == "" {
-		c.Status = model.Fail
-		c.Summary = "Threat: current egress IP type could not be confirmed as residential/static"
-		c.Evidence["verdict"] = "threat"
+		c.Summary = "Public egress IP was not observed; IP type and account risk are unknown"
+		c.Evidence["verdict"] = "unknown"
 		c.Evidence["reason"] = "No observable public egress IP"
 		c.Remediation = "Use only organization-approved network configurations and verify the public exit type with a trusted IP intelligence source."
 		return c
@@ -604,15 +623,8 @@ func egressIPTypeCheck(routes []model.Route) model.Check {
 	c.Evidence["source"] = r.Source
 	c.Evidence["verdict"] = verdict
 	c.Evidence["reasons"] = reasons
-	c.Evidence["static_ip_note"] = "Static assignment cannot be proven reliably without a commercial IP intelligence database; this tool reports a conservative heuristic."
-	if verdict == "residential_static_like" {
-		c.Status = model.Pass
-		c.Summary = "Residential/static-leaning ISP egress detected"
-	} else {
-		c.Status = model.Fail
-		c.Summary = "Threat: current egress looks public/shared/datacenter/VPN or cannot be confirmed as residential/static"
-		c.Remediation = "Use only organization-approved network configurations and verify the public exit type with a trusted IP intelligence source."
-	}
+	c.Evidence["static_ip_note"] = "A static assignment cannot be established from an organization name."
+	c.Summary = "Organization metadata observed; IP type, static assignment, and account risk remain unknown"
 	return c
 }
 
@@ -637,19 +649,19 @@ func classifyEgressIP(r model.Route) (string, []string) {
 	text := strings.ToLower(strings.Join([]string{r.ASN, r.Organization, r.Source}, " "))
 	var reasons []string
 	if r.CountryCode == "" || strings.TrimSpace(r.Organization+r.ASN) == "" {
-		return "threat", []string{"ASN/organization data is missing, so residential/static type cannot be confirmed"}
+		return "unknown", []string{"ASN/organization data is missing"}
 	}
 	if containsAny(text, datacenterIPMarkers()) {
-		return "threat", []string{"ASN/organization contains datacenter, cloud, hosting, VPN, proxy, CDN, or colocation markers"}
+		return "hosting_indicator", []string{"Organization name contains a hosting or network-provider keyword; this does not prove IP type"}
 	}
 	if containsAny(text, residentialISPMarkers()) {
 		reasons = append(reasons, "ASN/organization looks like a consumer ISP or telecom access network")
 		if r.Proxy != "" {
 			reasons = append(reasons, "traffic is routed through a configured proxy; static assignment is not independently proven")
 		}
-		return "residential_static_like", reasons
+		return "consumer_isp_indicator", reasons
 	}
-	return "threat", []string{"ASN/organization is not a recognized residential ISP marker; treating unknown/shared/public exits as threat"}
+	return "unknown", []string{"Organization name has no recognized keyword; IP type is unknown"}
 }
 
 func containsAny(s string, markers []string) bool {
@@ -687,6 +699,12 @@ func proxyDiagnostics(u *url.URL) map[string]any {
 	host := proxyHost(u)
 	out["scheme"] = strings.ToLower(u.Scheme)
 	out["host"] = host
+	// HTTPS proxies require TLS before CONNECT, including before credentials.
+	// Do not send the HTTP diagnostic over a plain TCP socket.
+	if strings.EqualFold(u.Scheme, "https") {
+		out["connect_method"] = "https-proxy-not-probed"
+		return out
+	}
 	conn, err := net.DialTimeout("tcp", host, 2500*time.Millisecond)
 	if err != nil {
 		out["tcp_reachable"] = false
@@ -762,6 +780,9 @@ func socks5Connect(conn net.Conn, u *url.URL, target string, port int) (bool, st
 		return false, "SOCKS5 server rejected available authentication methods"
 	}
 	if buf[1] == 0x02 {
+		if u.User == nil {
+			return false, "SOCKS5 server requested authentication without credentials"
+		}
 		user := u.User.Username()
 		pass, _ := u.User.Password()
 		if len(user) > 255 || len(pass) > 255 {
@@ -819,21 +840,42 @@ func socks5Connect(conn net.Conn, u *url.URL, target string, port int) (bool, st
 func systemCheck(p model.Platform) model.Check {
 	mainlandSignals := mainlandDeviceSignals(p)
 	targetSignals := targetDeviceSignals(p)
-	c := model.Check{ID: "system.readiness", Category: "system", Title: "Device target-environment match", Weight: 15, Observed: true, Evidence: map[string]any{"os": p.OS, "arch": p.Architecture, "timezone": p.Timezone, "utc_offset": p.UTCOffset, "locale": p.Locale, "system_locale": p.SystemLocale, "user_languages": p.UserLanguages, "format_settings": p.FormatSettings, "code_page": p.CodePage, "claude_version": p.ClaudeVersion, "dns_servers": p.DNSServers, "proxy_env_names": mapKeys(p.ProxyEnv), "target_profile": "US or non-Mainland-like device environment", "mainland_device_signals": mainlandSignals, "target_like_device_signals": targetSignals}}
+	c := model.Check{ID: "system.readiness", Category: "system", Title: "System and Claude Code availability", Weight: 15, Observed: true, Evidence: map[string]any{"os": p.OS, "arch": p.Architecture, "timezone": p.Timezone, "utc_offset": p.UTCOffset, "locale": p.Locale, "system_locale": p.SystemLocale, "user_languages": p.UserLanguages, "format_settings": p.FormatSettings, "code_page": p.CodePage, "claude_version": p.ClaudeVersion, "dns_servers": p.DNSServers, "proxy_env_names": mapKeys(p.ProxyEnv), "mainland_device_signals": mainlandSignals, "target_like_device_signals": targetSignals}}
 	if p.OS != "windows" && p.OS != "darwin" && p.OS != "linux" {
 		c.Status = model.Fail
 		c.Summary = "Unsupported operating system"
-	} else if len(mainlandSignals) > 0 {
-		c.Status = model.Fail
-		c.Summary = fmt.Sprintf("Device-side signals match Mainland China (%d signal(s)); target profile not met", len(mainlandSignals))
-		c.Remediation = "Review Anthropic's supported-location policy and keep device region, timezone, language, DNS, and proxy configuration consistent with your permitted environment."
 	} else if p.ClaudePath == "" {
 		c.Status = model.Warn
-		c.Summary = "Target-like device signals; Claude Code executable was not found"
+		c.Summary = "Claude Code executable was not found; language, timezone and DNS do not establish actual location or account status"
 		c.Remediation = "Install Claude Code using Anthropic's official instructions."
 	} else {
 		c.Status = model.Pass
-		c.Summary = "Target-like device signals and Claude Code executable found"
+		c.Summary = "Claude Code executable found; language, timezone and DNS do not establish actual location or account status"
+	}
+	return c
+}
+
+// Only record variable presence and proxy scheme; values can contain credentials,
+// internal hostnames, certificate paths, or other sensitive information.
+func networkConfigCheck() model.Check {
+	c := model.Check{ID: "network.config", Category: "network", Title: "Claude Code network configuration", Weight: 0, Observed: true, Status: model.Pass, Source: "process environment", Evidence: map[string]any{}}
+	for _, pair := range [][2]string{{"HTTPS_PROXY", "https_proxy"}, {"HTTP_PROXY", "http_proxy"}, {"NO_PROXY", "no_proxy"}, {"ALL_PROXY", "all_proxy"}, {"NODE_EXTRA_CA_CERTS", ""}, {"CLAUDE_CODE_CLIENT_CERT", ""}, {"CLAUDE_CODE_CLIENT_KEY", ""}} {
+		value := firstEnv(pair[0], pair[1])
+		c.Evidence[pair[0]+"_configured"] = value != ""
+		if (pair[0] == "HTTPS_PROXY" || pair[0] == "HTTP_PROXY") && value != "" {
+			u, err := url.Parse(value)
+			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+				c.Status = model.Warn
+				c.Evidence[pair[0]+"_supported_scheme"] = false
+			} else {
+				c.Evidence[pair[0]+"_supported_scheme"] = true
+			}
+		}
+	}
+	c.Evidence["route_interpretation"] = "The environment route uses Go proxy rules in this process; Claude Code uses different variable precedence and NO_PROXY parsing, so its actual route can differ."
+	c.Summary = "Proxy and certificate variables checked for presence only; this tool's Go route may differ from Claude Code and does not prove account eligibility"
+	if c.Status == model.Warn {
+		c.Summary = "A configured proxy URL is invalid or uses a scheme not supported by Claude Code; HTTP(S) proxy URLs are supported"
 	}
 	return c
 }
@@ -1060,7 +1102,7 @@ func collectPlatform() model.Platform {
 	p.FormatSettings = compactMap(map[string]string{"decimal": lp.Decimal, "list": lp.List, "date": lp.Date, "time": lp.Time})
 	p.CodePage = lp.CodePage
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"} {
-		if v := os.Getenv(k); v != "" {
+		if v := firstEnv(k, strings.ToLower(k)); v != "" {
 			if strings.Contains(k, "PROXY") && k != "NO_PROXY" {
 				v = redact.Proxy(v)
 			}

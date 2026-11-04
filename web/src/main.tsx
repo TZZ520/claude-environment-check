@@ -77,8 +77,6 @@ function ReportView({ report, expert, setExpert }: { report: Report; expert: boo
   const groups = groupChecks(report.checks)
   return <>
     <section className="scores">
-      <Score title="顺利使用可能性" value={report.compatibility_score} mode="good" />
-      <Score title="大陆环境暴露可能性" value={report.region_exposure_score} mode="risk" />
       <Score title="检测完整度" value={report.coverage} mode="coverage" />
       <div className="summary">
         <b>{summary(report)}</b>
@@ -87,7 +85,8 @@ function ReportView({ report, expert, setExpert }: { report: Report; expert: boo
     </section>
 
     <section className="panel warn-panel">
-      <h2>网页版能做什么，不能做什么？</h2>
+      <h2>结果说明与限制</h2>
+      <p>本工具无法读取 Anthropic 内部风控，也不能判断账号是否安全或使用是否获准。请以 <a href="https://support.claude.com/en/articles/8461763-where-can-i-access-claude" target="_blank" rel="noreferrer">官方支持地区</a> 和实际所在地为准。</p>
       <ul>
         {(report.metadata.limitations as string[] || []).map((x, i) => <li key={i}>{x}</li>)}
       </ul>
@@ -119,7 +118,7 @@ function ReportView({ report, expert, setExpert }: { report: Report; expert: boo
 
     {report.evidence.length > 0 && <section className="panel">
       <h2>为什么这样判断</h2>
-      {report.evidence.map((e, i) => <div className="evidence" key={i}><b>+{e.impact}</b><span>{e.message}</span><em>{e.confidence}</em></div>)}
+      {report.evidence.map((e, i) => <div className="evidence" key={i}><span>{e.message}</span><em>{e.confidence}</em></div>)}
     </section>}
 
     <section className="panel">
@@ -133,8 +132,8 @@ function ReportView({ report, expert, setExpert }: { report: Report; expert: boo
   </>
 }
 
-function Score({ title, value, mode }: { title: string; value: number; mode: 'good' | 'risk' | 'coverage' }) {
-  const level = mode === 'risk' ? (value >= 70 ? 'red' : value >= 50 ? 'yellow' : 'green') : (value < 65 ? 'red' : value < 80 ? 'yellow' : 'green')
+function Score({ title, value, mode }: { title: string; value: number; mode: 'coverage' }) {
+  const level = value < 65 ? 'red' : value < 80 ? 'yellow' : 'green'
   return <div className={'score ' + level}>
     <div className="circle" style={{ '--p': String(value * 3.6) + 'deg' } as React.CSSProperties}><b>{value}</b><span>%</span></div>
     <div><strong>{title}</strong><small>{scoreText(value, mode)}</small></div>
@@ -157,19 +156,16 @@ function StatusBadge({ status }: { status: Status }) {
 }
 
 function statusText(status: Status) {
-  return status === 'pass' ? '正常' : status === 'warn' ? '需留意' : status === 'fail' ? '有风险' : '未测到'
+  return status === 'pass' ? '已观察' : status === 'warn' ? '需留意' : status === 'fail' ? '连接失败' : '无法判断'
 }
 
-function scoreText(value: number, mode: 'good' | 'risk' | 'coverage') {
-  if (mode === 'risk') return value >= 70 ? '大陆信号明显' : value >= 50 ? '需要留意' : '大陆信号较少'
-  if (mode === 'coverage') return value >= 80 ? '检测较完整' : value >= 50 ? '部分完成' : '很多项目无法检测'
-  return value >= 80 ? '目标环境匹配较高' : value >= 65 ? '部分匹配' : '不符合目标环境'
+function scoreText(value: number, _mode: 'coverage') {
+  return value >= 80 ? '检测较完整' : value >= 50 ? '部分完成' : '很多项目无法判断'
 }
 
 function summary(r: Report) {
-  if (r.compatibility_score < 65 || r.region_exposure_score >= 70) return '当前环境不建议直接使用，先看红色项目。'
-  if (r.compatibility_score < 80 || r.region_exposure_score >= 50) return '当前环境部分匹配，建议检查黄色项目。'
-  return '当前浏览器网络环境较符合目标使用环境。'
+  if (r.checks.some(c => c.status === 'fail')) return '部分连接检查失败，请查看详情。'
+  return '请结合每项来源和无法判断的项目阅读结果。'
 }
 
 function groupChecks(checks: Check[]) {
@@ -188,7 +184,7 @@ function exportJSON(report: Report) {
 
 function exportHTML(report: Report) {
   const rows = report.checks.map(c => '<tr><td>' + esc(c.category) + '</td><td>' + esc(c.title) + '</td><td>' + esc(c.status) + '</td><td>' + esc(c.summary) + '</td></tr>').join('')
-  const html = '<!doctype html><meta charset="utf-8"><title>Claude Environment Check Web Report</title><h1>Claude Environment Check Web Report</h1><p>顺利使用可能性：' + report.compatibility_score + '%</p><p>大陆环境暴露可能性：' + report.region_exposure_score + '%</p><p>检测完整度：' + report.coverage + '%</p><table border="1" cellspacing="0" cellpadding="6"><tr><th>分类</th><th>项目</th><th>状态</th><th>说明</th></tr>' + rows + '</table>'
+  const html = '<!doctype html><meta charset="utf-8"><title>Claude Environment Check Web Report</title><h1>Claude Environment Check Web Report</h1><p>本工具无法读取平台风控或判断账号安全；语言、时区和 IP 数据不能证明实际所在地。</p><p>检测完整度：' + report.coverage + '%</p><table border="1" cellspacing="0" cellpadding="6"><tr><th>分类</th><th>项目</th><th>状态</th><th>说明</th></tr>' + rows + '</table>'
   download('claude-env-check-web.html', html, 'text/html;charset=utf-8')
 }
 
