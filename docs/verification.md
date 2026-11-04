@@ -8,7 +8,7 @@
 
 ## 本地检查
 
-在 Windows 项目根目录安装 Go（版本符合 `go.mod`）和 Node.js 后执行：
+在 Windows 项目根目录安装 Go 1.26.10 或更新的受支持版本（项目最低要求见 `go.mod`）以及 Node.js 后执行：
 
 ```powershell
 go test ./...

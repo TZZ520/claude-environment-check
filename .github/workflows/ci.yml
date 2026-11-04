@@ -14,7 +14,7 @@ jobs:
         include:
           # 兼容性测试保留 go.mod 声明的最低版本；安全扫描与发布使用受支持版本。
           - os: ubuntu-22.04
-            go: '1.25.x'
+            go: '1.26.x'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -63,5 +63,4 @@ jobs:
         working-directory: frontend
       - run: npm ci && npm audit --audit-level=high
         working-directory: web
-
 
