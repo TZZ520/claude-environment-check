@@ -38,7 +38,6 @@ export function OfficialServiceStatus() {
   return <section className="panel official-status" aria-label="Claude 官方服务状态">
     <div className="diag-head"><h2>Claude 官方服务状态</h2>
       <button disabled={busy} onClick={refresh}>{busy ? '查询中…' : '查询官方状态'}</button></div>
-    <p>点击后向官方状态页查询，三个组件分别显示。账号自身的错误见本次扫描或导入记录。</p>
     <div aria-live="polite">
       {error && <p>{error}</p>}
       {result && <><ul>{result.rows.map(row => <li key={row.name}>{row.name}　{row.label}</li>)}</ul>

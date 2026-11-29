@@ -1,4 +1,4 @@
-Claude 环境检测 0.3.1 · Windows
+Claude 环境检测 0.3.2 · Windows
 
 完整解压后，双击「启动本机网页检测.cmd」。浏览器中点击开始检测，使用期间保持命令窗口开启。网页及检测程序运行在本机随机回环端口。
 桌面版入口为 build\bin\ClaudeEnvironmentCheck.exe。两端均可在内存中导入报错，导出脱敏 JSON 和 HTML。

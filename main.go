@@ -37,13 +37,13 @@ func main() {
 	_ = os.MkdirAll(webviewData, 0700)
 	app := NewApp()
 	err = wails.Run(&options.App{
-		Title:            "Claude Environment Check (Unofficial)",
+		Title:            "Claude Environment Check",
 		Width:            1240,
 		Height:           820,
 		MinWidth:         940,
 		MinHeight:        680,
 		AssetServer:      &assetserver.Options{Assets: assets},
-		BackgroundColour: &options.RGBA{R: 8, G: 13, B: 25, A: 1},
+		BackgroundColour: &options.RGBA{R: 0, G: 0, B: 0, A: 255},
 		OnStartup:        app.startup,
 		OnDomReady:       func(context.Context) { appendStartupLog("dom-ready") },
 		Windows: &winoptions.Options{

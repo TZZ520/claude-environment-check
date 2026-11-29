@@ -25,9 +25,9 @@ export async function scanEnvironment(opts: ScanOptions, onProgress: (message: s
       const route = routeFromObserve(obs, 'browser-probe', probe)
       routes.push(route)
       const nonPublic = Boolean(obs.ip && isIPAddress(obs.ip) && !isPublicAddress(obs.ip))
-      checks.push(check('route.web_probe', 'proxy', 'Probe 观察到的来源地址', route.public_ip ? 'pass' : 'unknown', route.public_ip ? 'Probe 看到的来源地址为非私有地址；它是否代表目标服务的出口仍需核对。' : nonPublic ? 'Probe 看到的是回环、私网或保留地址，不能作为公网出口。' : 'Probe 未返回可判断的公网来源地址。', 20, Boolean(route.public_ip), probe, { observe: obs }))
+      checks.push(check('route.web_probe', 'proxy', 'Probe 观察到的来源地址', route.public_ip ? 'pass' : 'unknown', route.public_ip ? 'Probe 已记录公网来源地址。' : nonPublic ? 'Probe 收到回环、私网或保留地址。' : 'Probe 未返回可判断的公网来源地址。', 20, Boolean(route.public_ip), probe, { observe: obs }))
       const hasTLS = Boolean(obs.tls && ['version', 'ja3', 'ja3_hash'].some(key => typeof obs.tls?.[key] === 'string' && String(obs.tls[key]).trim()))
-      checks.push(check('tls.web_probe', 'tls', '浏览器 TLS 指纹观察', hasTLS ? 'pass' : 'unknown', hasTLS ? 'Probe 返回了 TLS 版本或 JA3 信息；这不代表 Claude Code 客户端。' : 'Probe 未返回 TLS 版本或 JA3；HTTP 连接及前置代理终止 TLS 都可能导致无法观察。', 10, hasTLS, probe, obs.tls || {}))
+      checks.push(check('tls.web_probe', 'tls', '浏览器 TLS 指纹观察', hasTLS ? 'pass' : 'unknown', hasTLS ? '已取得本次浏览器连接的 TLS 版本或 JA3。' : 'Probe 未返回 TLS 版本或 JA3；HTTP 连接及前置代理终止 TLS 都可能导致无法观察。', 10, hasTLS, probe, obs.tls || {}))
     } catch (err) {
       checks.push(unknown('route.web_probe', 'proxy', '网页观察到的公网出口', '自建 Probe 不可用：' + errorText(err), 20, probe))
       checks.push(unknown('tls.web_probe', 'tls', '浏览器 TLS 指纹观察', '没有可用 Probe，无法观察 TLS 指纹。', 10, probe))
@@ -72,23 +72,17 @@ export async function scanEnvironment(opts: ScanOptions, onProgress: (message: s
 
   onProgress('正在发起 Claude 官方服务的浏览器基础请求。')
   checks.push(await anthropicCheck(timeoutMs))
-  checks.push(unknown('local.proxy.web_limit', 'proxy', '系统代理/PAC 读取', '网页没有本地权限，不能读取系统代理、PAC 或代理认证信息。', 5, 'browser limitation'))
-  checks.push(unknown('local.ca.web_limit', 'tls', '系统证书库读取', '网页没有本地权限，不能读取系统 CA、企业证书或证书替换情况。', 5, 'browser limitation'))
-  checks.push(unknown('local.claude.web_limit', 'system', 'Claude Code 安装状态', '网页没有本地权限，不能检查 Claude Code 是否安装或登录。', 5, 'browser limitation'))
+  checks.push(unknown('local.proxy.web_limit', 'proxy', '系统代理/PAC 读取', '在本机网页或桌面版查看系统代理。', 5, 'browser limitation'))
+  checks.push(unknown('local.ca.web_limit', 'tls', '系统证书库读取', '在本机网页或桌面版查看证书配置。', 5, 'browser limitation'))
+  checks.push(unknown('local.claude.web_limit', 'system', 'Claude Code 安装状态', '在本机网页或桌面版检查安装和登录状态。', 5, 'browser limitation'))
 
-  const limitations = [
-    '网页版不能读取系统代理/PAC、本机 DNS 配置、CA 证书库、Claude Code 安装状态或 CLI 登录状态。',
-    'Claude 官方服务检测使用浏览器 no-cors 请求，无法读取 HTTP 状态或内容，不能确认接口可用。',
-    'TLS/JA3 只代表浏览器访问 Probe 时的观测结果，不代表 Claude Code 客户端。'
-  ]
-  const recommendations = []
-  recommendations.push('请检查失败或未完成的连接项目；语言、时区和 IP 数据不能证明实际所在地或账号状态。')
-  recommendations.push('请以 Anthropic 官方支持地区与账号政策为准；本工具无法预测平台风控结果。')
-  recommendations.push(...limitations)
+  const limitations = ['系统代理、系统证书和 CLI 登录状态可在本机版查看。']
+  const recommendations = checks.some(item => item.status === 'fail' || item.status === 'warn')
+    ? ['展开对应检查项，查看失败目标和响应。'] : []
 
   return {
     schema_version: '2.0.0',
-    tool_version: '0.3.1-web',
+    tool_version: '0.3.2-web',
     rules_version: '2026.11.30-web',
     generated_at: new Date().toISOString(),
     duration_ms: Date.now() - started,
@@ -114,7 +108,7 @@ async function publicWebSocketCheck(timeoutMs: number): Promise<Check> {
       done = true
       window.clearTimeout(timer)
       try { ws?.close() } catch { /* 已关闭 */ }
-      resolve(check('websocket.public', 'websocket', '公共 WebSocket 握手', ok ? 'pass' : 'warn', detail + ' 该测试只涉及浏览器与第三方服务，不能证明 Claude 或本地客户端连通。', 5, true, host, {}, Date.now() - started))
+      resolve(check('websocket.public', 'websocket', '公共 WebSocket 握手', ok ? 'pass' : 'warn', detail, 5, true, host, {}, Date.now() - started))
     }
     const timer = window.setTimeout(() => finish(false, '公共服务连接超时。'), timeoutMs)
     try {
@@ -280,7 +274,7 @@ async function anthropicCheck(timeoutMs: number): Promise<Check> {
   const started = Date.now()
   try {
     const r = await withTimeout(fetch('https://api.anthropic.com/', { mode: 'no-cors', cache: 'no-store' }), timeoutMs, 'Claude 官方服务请求超时')
-    return check('anthropic.web_access', 'network', 'Claude 官方服务基础连通性', 'unknown', '浏览器请求已返回，但 no-cors 无法读取 HTTP 状态或响应内容，不能确认接口可用或账号状态。', 25, true, 'api.anthropic.com no-cors', { response_type: r.type }, Date.now() - started)
+    return check('anthropic.web_access', 'network', 'Claude 官方服务基础连通性', 'unknown', '浏览器收到跨域响应，HTTP 状态未公开。', 25, true, 'api.anthropic.com no-cors', { response_type: r.type }, Date.now() - started)
   } catch (err) {
     return check('anthropic.web_access', 'network', 'Claude 官方服务基础连通性', 'fail', '浏览器无法完成到 api.anthropic.com 的基础请求：' + errorText(err), 25, true, 'api.anthropic.com no-cors', { error: errorText(err) }, Date.now() - started)
   }
@@ -289,7 +283,7 @@ async function anthropicCheck(timeoutMs: number): Promise<Check> {
 function ipTypeCheck(route?: Route): Check {
   if (!route?.public_ip) return unknown('egress.ip_type', 'proxy', '当前出口 IP 类型', '没有测到公网出口，无法判断 IP 类型。', 15, 'browser')
   const cls = classifyIP([route.organization, route.asn].join(' '))
-  return check('egress.ip_type', 'proxy', '出口运营商类型线索', 'unknown', '运营商名称仅可作为参考，无法确认住宅属性、静态分配或平台风控状态。', 15, true, route.source || 'browser', { route, classification: cls })
+  return check('egress.ip_type', 'proxy', '出口运营商类型线索', 'unknown', '已记录出口归属信息，地址分配类型未知。', 15, true, route.source || 'browser', { route, classification: cls })
 }
 
 function classifyIP(s: string): { category: string; reason: string } {

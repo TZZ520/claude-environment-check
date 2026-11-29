@@ -78,9 +78,9 @@ function Imported({value}:{value:ErrorObservation}) {
  {(value.error_type||value.status_code||value.stream_error)&&<a href="https://platform.claude.com/docs/en/api/errors" target="_blank" rel="noreferrer">Claude API 错误说明</a>}
  {value.account_notice&&<p>{value.account_notice==='account_disabled'?'导入内容提及账号停用。使用受影响账号登录后可提交申诉。':'导入内容提及组织暂停。登录后可在对应组织选择 Request a review。'} <a href="https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals" target="_blank" rel="noreferrer">查看官方复核说明</a></p>}</div>
 }
-export function DiagnosticWorkspace({report,save,openFile}:{report:unknown;save?:Saver;openFile?:()=>Promise<string>}){
+export function DiagnosticWorkspace({report,save,openFile,loaded,setLoaded}:{report:unknown;save?:Saver;openFile?:()=>Promise<string>;loaded:SafeReport|null;setLoaded:(r:SafeReport|null)=>void}){
  const [opening,setOpening]=useState(false)
- const [loaded,setLoaded]=useState<SafeReport|null>(null)
+
  const [imported,setImported]=useState<ErrorObservation|null>(null)
  const [fileError,setFileError]=useState<ErrorObservation|null>(null)
  const [notice,setNotice]=useState(''),[error,setError]=useState('')
@@ -123,15 +123,15 @@ export function DiagnosticWorkspace({report,save,openFile}:{report:unknown;save?
  }
  const sorted=[...checks].sort((a,b)=>['fail','warn','unknown','pass'].indexOf(str(a.status))-['fail','warn','unknown','pass'].indexOf(str(b.status)))
  return <section className="diag-workspace panel" aria-label="诊断工作区">
-  <div className="diag-head"><h2>{loaded?'已打开的本地报告':'诊断结果'}</h2><button type="button" disabled={opening} onClick={()=>void chooseReport()}>打开报告</button>{loaded&&<button onClick={()=>{setLoaded(null);setFileError(null);clearMessages()}}>返回本次检测</button>}
+  <div className="diag-head"><h2>{loaded?'已打开的本地报告':hasReport?'检测详情':'报告与记录'}</h2><button type="button" disabled={opening} onClick={()=>void chooseReport()}>打开报告</button>{loaded&&<button onClick={()=>{setLoaded(null);setFileError(null);clearMessages()}}>返回本次检测</button>}
    {!openFile&&<input hidden ref={picker} type="file" aria-label="选择本地报告" accept=".json,.html,application/json,text/html" onChange={load}/>}</div>
-  {hasReport&&<><p>{raw.generated_at?new Date(str(raw.generated_at)).toLocaleString()+' · ':''}{checks.length} 项检查 · 失败 {checks.filter(c=>c.status==='fail').length} · 需留意 {checks.filter(c=>c.status==='warn').length} · 未确定 {checks.filter(c=>c.status==='unknown').length}</p>
+  {hasReport&&<>
   {sorted.map((c,i)=>{const status=str(c.status), title=checkName(str(c.id)), skipped=c.observed===false&&c.status==='unknown';return <details className={'diag-item '+status} key={str(c.id)+i}><summary><span>{title==='其他检查'?(str(c.title)||title):title}</span><b>{skipped?'无观测 / 未执行':statusNames[status]??'未确定'}</b></summary>
    {c.summary?<p>{str(c.summary)}</p>:null}{c.duration_ms!==undefined&&<small>耗时　{ms(c.duration_ms)}</small>}{c.id==='network.certificates'?<CertificateEvidence data={obj(c.evidence)}/>:<Evidence data={obj(c.evidence)}/>}
   </details>})}</>}
   <details className="diag-paste"><summary>导入实际报错</summary><label>粘贴 Claude 报错<textarea ref={text} maxLength={65536} autoComplete="off" spellCheck={false} placeholder="HTTP 状态、JSON 报错或已脱敏的 SSE 错误事件"/></label><button onClick={parse}>解析报错</button></details>
   {parsed&&<Imported value={parsed}/>}
-  {hasReport&&<div className="diag-actions"><button onClick={()=>void exportFile('json')}>导出 JSON</button><button onClick={()=>void exportFile('html')}>导出 HTML</button><small>仅包含预定义诊断字段，隐藏地址和报错原文。</small></div>}
+  {hasReport&&<div className="diag-actions"><button onClick={()=>void exportFile('json')}>导出 JSON</button><button onClick={()=>void exportFile('html')}>导出 HTML</button></div>}
   <Catalog/>{notice&&<p role="status">{notice}</p>}{error&&<p className="error" role="alert">{error}</p>}
  </section>
 }

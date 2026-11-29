@@ -1,1 +1,39 @@
-<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>Claude Environment Check</title><style>#boot-fallback{display:none;font:15px system-ui;padding:40px;color:#eef;background:#080d19;min-height:100vh}#boot-fallback pre{white-space:pre-wrap;color:#ff9cac}</style></head><body><div id="root"></div><div id="boot-fallback"><h1>Claude Environment Check</h1><p>界面加载失败 / UI failed to load.</p><pre id="boot-error">WebView2 did not execute the application bundle.</pre><p>日志 / Log: %LOCALAPPDATA%\ClaudeEnvironmentCheck\startup.log</p></div><script>window.__cecErrors=[];window.addEventListener('error',function(e){window.__cecErrors.push(String(e.message||e.error||'unknown script error'))});setTimeout(function(){var r=document.getElementById('root');if(!r||!r.children.length){document.getElementById('boot-fallback').style.display='block';document.getElementById('boot-error').textContent=window.__cecErrors.join('\n')||'The React application did not mount within 5 seconds.'}},5000)</script><script type="module" src="/src/main.tsx"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Claude 环境检测</title>
+  <style>
+    html,body{margin:0;background:#000;color:#f5f5f5}
+    #boot-fallback{max-width:1120px;margin:auto;padding:24px;font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+    #boot-fallback h1{font-size:20px}#boot-details{font-size:14px}
+    #root:not(:empty) + #boot-fallback{display:none}
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <section id="boot-fallback" role="status">
+    <h1>Claude 环境检测</h1>
+    <p id="boot-message">正在加载检测界面…</p>
+    <div id="boot-details" hidden>
+      <p>启动日志位于 %APPDATA%\ClaudeEnvironmentCheck\startup.log</p>
+      <button type="button" id="reload">重新加载</button>
+    </div>
+    <noscript>请检查本机 WebView2 运行时并重新打开桌面程序。</noscript>
+  </section>
+  <script>
+    function showBootError() {
+      if (document.getElementById('root').childElementCount) return
+      document.getElementById('boot-message').textContent = '检测界面加载失败。'
+      document.getElementById('boot-details').hidden = false
+    }
+    window.addEventListener('error', showBootError, true)
+    window.addEventListener('unhandledrejection', showBootError)
+    document.getElementById('reload').addEventListener('click', function () { location.reload() })
+    setTimeout(showBootError, 5000)
+  </script>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

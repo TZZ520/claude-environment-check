@@ -1,0 +1,90 @@
+.scan-status-panel {
+  --status-bg: #000;
+  --status-line: #474747;
+  --status-text: #f8f8f8;
+  --status-muted: #bdbdbd;
+  background: var(--status-bg);
+  color: var(--status-text);
+  border: 1px solid var(--status-line);
+  border-radius: 14px;
+  margin: 0 0 16px;
+  padding: clamp(18px, 3.5vw, 34px);
+}
+.app.light .scan-status-panel {
+  --status-bg: #fff;
+  --status-line: #cecece;
+  --status-text: #161616;
+  --status-muted: #515151;
+}
+.scan-status-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.scan-status-copy { min-width: 0; }
+.scan-status-label {
+  color: var(--status-text);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .7rem;
+  font-weight: 600;
+  font-size: .9rem;
+}
+.scan-status-label span { font-weight: 400; color: var(--status-muted); }
+.scan-status-panel h1 {
+  color: var(--status-text);
+  margin: .45rem 0 0;
+  font-size: clamp(1.8rem, 4.5vw, 2.8rem);
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -.035em;
+}
+.scan-status-copy p { color: var(--status-muted); margin: .55rem 0 0; overflow-wrap: anywhere; }
+.scan-status-panel[data-phase="running"] h1::after {
+  content: '';
+  display: inline-block;
+  width: .37em;
+  height: .37em;
+  margin-inline-start: .35em;
+  vertical-align: middle;
+  border: 2px solid var(--status-line);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: scan-turn .9s linear infinite;
+}
+@keyframes scan-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .scan-status-panel[data-phase="running"] h1::after { animation: none; }
+}
+.scan-status-panel .scan-status-action {
+  appearance: none;
+  flex: none;
+  padding: .7rem 1.2rem;
+  border: 1px solid var(--status-text);
+  border-radius: 8px;
+  background: var(--status-text);
+  color: var(--status-bg);
+  font: inherit;
+  font-weight: 650;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.scan-status-panel .scan-status-action:hover:enabled { text-decoration: underline; text-underline-offset: .2em; }
+.scan-status-panel .scan-status-action:focus-visible { outline: 2px solid var(--status-text); outline-offset: 3px; }
+.scan-status-panel .scan-status-action:disabled { background: var(--status-bg); border-color: var(--status-line); color: var(--status-muted); cursor: wait; }
+.scan-status-counts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .8rem 1.3rem;
+  padding: 1rem 0 0;
+  border-top: 1px solid var(--status-line);
+  margin: 1.25rem 0 0;
+}
+.scan-status-counts dt { color: var(--status-muted); font-size: .85rem; }
+.scan-status-counts dd { color: var(--status-text); margin: .1rem 0 0; font-size: 1.3rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 500px) {
+  .scan-status-heading { align-items: start; flex-wrap: wrap; }
+  .scan-status-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -171,12 +171,29 @@ export function responseExplanation(status:unknown, type:unknown, detailCode:unk
 export type SafeReport=ReturnType<typeof project>
 const safeEsc=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!))
 export const statusNames:Record<string,string>={pass:'已观察',warn:'需留意 / 部分完成',fail:'失败',unknown:'未确定'}
+export function countCheckStates(checks: readonly unknown[]) {
+ const counts = {pass:0, warn:0, fail:0, unknown:0}
+ for (const check of checks) {
+  const status = obj(check).status
+  if (status === 'pass' || status === 'warn' || status === 'fail') counts[status]++
+  else counts.unknown++
+ }
+ return counts
+}
+
 export function reportHTML(report:SafeReport) {
- const data=JSON.stringify(report,null,2), escape=safeEsc
- const checks=report.checks.map(c=>'<details><summary>'+escape(checkName(c.id))+' · '+escape(statusNames[c.status])+'</summary><pre>'+escape(JSON.stringify(c.evidence,null,2))+'</pre></details>').join('')
+ const escape = safeEsc
+ const counts = countCheckStates(report.checks)
+ const order = ['fail','warn','unknown','pass']
+ const cards = (['pass','warn','fail','unknown'] as const).map(key =>
+  '<div><dt>'+escape(statusNames[key])+'</dt><dd>'+counts[key]+'</dd></div>').join('')
+ const checks = [...report.checks].sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status)).map(c=>
+  '<details><summary>'+escape(checkName(c.id))+' · '+escape(statusNames[c.status])+'</summary><pre>'+escape(JSON.stringify(c.evidence,null,2))+'</pre></details>').join('')
  const obs=report.imported_error
  const imported=obs?'<h2>用户导入</h2><p>'+escape([obs.stream_error?'流式响应内收到 SSE 错误事件。':'',obs.stop_reason==='refusal'?'该次请求被模型拒绝。':'',responseExplanation(obs.status_code,obs.error_type,obs.error_code,obs.response_detail),obs.should_retry===false?'服务建议停止重试。':''].filter(Boolean).join(' '))+'</p><pre>'+escape(JSON.stringify(obs,null,2))+'</pre>':''
- return '<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\';style-src \'unsafe-inline\'"><title>Claude 环境检测 · 分享报告</title><style>body{font:16px/1.6 system-ui;max-width:60rem;margin:4vh auto;padding:1rem}details{padding:.6rem 0;border-bottom:1px solid #ccc}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>Claude 环境检测</h1><p>'+escape(report.generated_at??'时间未知')+' · '+report.checks.length+' 项检查</p>'+checks+imported+'<script type="application/json" id="cec-report">'+data.replace(/</g,'\\u003c')+'</script></html>'
+ const data=JSON.stringify(report,null,2).replace(/</g,'\\u003c')
+ const style=':root{color-scheme:dark;background:#000;color:#fafafa;font:16px/1.6 system-ui,sans-serif}*{box-sizing:border-box}body{max-width:64rem;margin:auto;padding:clamp(1rem,4vw,3rem)}h1,h2,p{margin:.4rem 0}header{border-bottom:1px solid #484848;padding-bottom:1rem}dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:.5rem;margin:1rem 0 0}dl div{padding:.65rem .8rem;border:1px solid #444;border-radius:.6rem}dt,time{color:#ccc}dd{font-size:1.6rem;margin:0}h2{font-size:1.15rem;margin-top:1.5rem}details{padding:.65rem 0;border-bottom:1px solid #383838}summary{cursor:pointer}summary:focus-visible{outline:2px solid currentColor}pre{white-space:pre-wrap;overflow-wrap:anywhere}'
+ return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\';style-src \'unsafe-inline\'"><title>Claude 环境检测 · 扫描报告</title><style>'+style+'</style></head><body><main><header><span>检测状态</span><h1>检测完成</h1><p>'+report.checks.length+' 项检查'+(report.generated_at?' · <time>'+escape(report.generated_at)+'</time>':'')+'</p><dl>'+cards+'</dl></header><h2>检测明细</h2>'+checks+imported+'</main><script type="application/json" id="cec-report">'+data+'</script></body></html>'
 }
 export function openReport(text:string):SafeReport {
  if(text.length>2*1024*1024) throw Error('报告超过 2 MiB。')

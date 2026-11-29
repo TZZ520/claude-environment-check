@@ -104,3 +104,14 @@ test('分享与重开保留证书状态、文件数量和官方错误枚举，�
   for(const secret of secrets) assert.ok(!data.includes(secret))
  }
 })
+
+test('离线报告首先展示本次状态计数，旧报告的数据可原样回读', () => {
+ const report=project({schema_version:'2.0.0', tool_version:'0.3.1', checks:[
+  {id:'system.readiness',status:'pass'}, {id:'network.certificates',status:'warn'},
+  {id:'tls.integrity',status:'fail'}, {id:'dns.consistency',status:'unknown'},
+ ]})
+ const html=reportHTML(report)
+ assert.ok(html.indexOf('<h1>检测完成</h1>')<html.indexOf('<h2>检测明细</h2>'))
+ assert.equal((html.match(/<dd>1<\/dd>/g)||[]).length,4)
+ assert.deepEqual(openReport(html),report)
+})
