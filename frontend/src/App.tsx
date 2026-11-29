@@ -1,6 +1,7 @@
 import {useMemo,useState,type Dispatch,type SetStateAction} from 'react'
 import {Activity,ChevronDown,ChevronRight,Globe2,HelpCircle,Languages,Moon,Network,Play,RotateCcw,Settings,ShieldAlert,Sun,Terminal} from 'lucide-react'
 import {api} from './api'
+import { OfficialServiceStatus } from './diagnostics/OfficialServiceStatus'
 import {DiagnosticWorkspace} from './diagnostics/Workspace'
 import {dict,type Language} from './i18n'
 import type{Check,Evidence,Report,Route,ScanOptions,Status}from'./types'
@@ -72,11 +73,12 @@ export default function App(){
    </section>
    {error&&<div className="error">{friendlyError(error,lang)}</div>}
    <DiagnosticWorkspace key={report?.generated_at||"initial"} report={report} save={api.saveShare} openFile={api.openShare}/>
+      <OfficialServiceStatus/>
    {report?<details className="panel"><summary>设备、网络和原始扫描证据</summary><Dashboard report={report} expert={expert} setExpert={setExpert} t={t} lang={lang}/></details>:<Empty running={running} t={t}/>}
   </main>
   {settings&&<SettingsPanel opts={opts} setOpts={setOpts} close={()=>setSettings(false)} t={t}/>}
   {!consent&&<PrivacyModal accept={accept} t={t}/>}
-  <footer><span>v0.3.0 · rules {report?.rules_version||'2026.11.30'}</span><span>{t.disclaimer}</span></footer>
+  <footer><span>v0.3.1 · rules {report?.rules_version||'2026.11.30'}</span><span>{t.disclaimer}</span></footer>
  </div>
 }
 

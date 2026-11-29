@@ -16,9 +16,9 @@ Anthropic 使用 IP 和其他信号推断国家或地区；这些安全和反滥
 
 ---
 
-## 0.3.0 本地版
+## 0.3.1 本地版
 
-完整解压本地验收包后，双击 **启动本机网页检测.cmd**，或打开 **build/bin/ClaudeEnvironmentCheck.exe**。点击检测后可按路径展开 DNS、TCP、TLS 和服务响应，或粘贴一次已发生的报错。两个入口均提供参考目录、报告回读和脱敏导出。参考项目与用途见[来源目录](docs/diagnostics-notes.md)。
+完整解压本地验收包后，双击 **启动本机网页检测.cmd**，或打开 **build/bin/ClaudeEnvironmentCheck.exe**。点击检测后可按路径展开 DNS、TCP、TLS 和服务响应，或粘贴一次已发生的报错。两个入口均提供参考目录、报告回读和脱敏导出。新版还会检查企业 CA 与客户端证书配置，可按需查询 Claude 官方组件状态，并能识别已发生的流式错误与有明确证据的额度限制。各项的运行入口、依据及适用范围见[公开检测覆盖清单](docs/diagnostic-coverage.md)。
 
 ## 立即使用
 

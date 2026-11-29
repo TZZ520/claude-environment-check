@@ -4,8 +4,8 @@ import "time"
 
 const (
 	SchemaVersion = "2.0.0"
-	ToolVersion   = "0.3.0"
-	RulesVersion  = "2026.11.30-1"
+	ToolVersion   = "0.3.1"
+	RulesVersion  = "2026.11.30-2"
 )
 
 type Status string

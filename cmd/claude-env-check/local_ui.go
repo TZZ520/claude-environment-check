@@ -95,7 +95,7 @@ func (ui *localUI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://127.0.0.1:* https://status.claude.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 	remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
 	remoteIP := net.ParseIP(remoteHost)
 	if err != nil || remoteIP == nil || !remoteIP.IsLoopback() || r.Host != ui.host {

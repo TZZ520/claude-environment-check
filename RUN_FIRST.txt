@@ -1,7 +1,8 @@
-Claude 环境检测 0.3.0 · Windows
+Claude 环境检测 0.3.1 · Windows
 
 完整解压后，双击「启动本机网页检测.cmd」。浏览器中点击开始检测，使用期间保持命令窗口开启。网页及检测程序运行在本机随机回环端口。
 桌面版入口为 build\bin\ClaudeEnvironmentCheck.exe。两端均可在内存中导入报错，导出脱敏 JSON 和 HTML。
 网络检查会向所选端点发送连接请求。默认使用无密钥请求，结果页标明各项观测。分享文件只保留经过筛选的诊断字段。
+点击「查询官方状态」可分别查看 Claude Code、API 和 claude.ai 的公开服务状态。企业证书配置随本机扫描检查。
 命令行可用 build\bin\claude-env-check.exe version 查看版本，scan --json report.json 保存脱敏报告。
 

@@ -161,6 +161,7 @@ func (s *Scanner) Scan(ctx context.Context, opts model.ScanOptions) model.Report
 	sort.Slice(r.Routes, func(i, j int) bool { return r.Routes[i].Name < r.Routes[j].Name })
 	r.Checks = append(r.Checks, systemCheck(r.Platform))
 	r.Checks = append(r.Checks, networkConfigCheck())
+	r.Checks = append(r.Checks, enterpriseCertificateCheck(started))
 	r.Checks = append(r.Checks, systemProxyCheck())
 	r.Checks = append(r.Checks, <-authResult)
 	r.Checks = append(r.Checks, egressIPTypeCheck(r.Routes))

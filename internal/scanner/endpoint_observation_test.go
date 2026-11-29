@@ -49,7 +49,7 @@ func TestEndpointErrorAllowlist(t *testing.T) {
 	for _, tc := range []struct {
 		code               int
 		typ, detail, retry string
-	}{{401, "authentication_error", "", ""}, {403, "permission_error", "", ""}, {429, "rate_limit_error", "enforced_spend_limit_reached", ""}, {429, "rate_limit_error", "", "4"}, {429, "", "", ""}, {451, "", "", ""}, {529, "overloaded_error", "", ""}} {
+	}{{401, "authentication_error", "", ""}, {402, "billing_error", "", ""}, {403, "permission_error", "", ""}, {413, "request_too_large", "request_body_too_large_after_decoding", ""}, {429, "rate_limit_error", "enforced_spend_limit_reached", ""}, {429, "rate_limit_error", "ramp_limit_exceeded", "4"}, {429, "rate_limit_error", "", "4"}, {429, "", "", ""}, {451, "", "", ""}, {504, "timeout_error", "", ""}, {529, "overloaded_error", "", ""}} {
 		const secret = "sensitive-user-message"
 		res := &http.Response{StatusCode: tc.code, Header: make(http.Header)}
 		res.Header.Set("Retry-After", tc.retry)
@@ -70,6 +70,41 @@ func TestEndpointErrorAllowlist(t *testing.T) {
 	}
 	if got := configuredOrigin("https://user:secret@example.test/secret?key=value#private"); got != "https://example.test" {
 		t.Fatal(got)
+	}
+}
+func TestDocumentedResponseDetailsAndRetryHints(t *testing.T) {
+	for _, tc := range []struct {
+		status              int
+		typ, message, retry string
+		detail              string
+		shouldRetry         any
+	}{
+		{400, "invalid_request_error", "You have reached your specified workspace API usage limits: secret", "", "workspace_spend_limit", nil},
+		{400, "invalid_request_error", "You have reached your specified API usage limits: secret", "", "organization_spend_limit", nil},
+		{401, "authentication_error", "CORS requests are not allowed for this Organization because of its settings", "", "browser_origin_restricted", nil},
+		{401, "authentication_error", "Unknown secret", "secret", "", nil},
+		{403, "permission_error", "You have reached your specified API usage limits: secret", "", "", nil},
+		{429, "rate_limit_error", "Unknown secret", "true", "", true},
+		{500, "api_error", "Unknown secret", "false", "", false},
+	} {
+		b, _ := json.Marshal(map[string]any{"error": map[string]any{"type": tc.typ, "message": tc.message}})
+		resp := &http.Response{StatusCode: tc.status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(b)))}
+		resp.Header.Set("X-Should-Retry", tc.retry)
+		item := map[string]any{}
+		describeAPIResponse(resp, item)
+		detail, _ := item["response_detail"].(string)
+		if detail != tc.detail || item["should_retry"] != tc.shouldRetry {
+			t.Fatalf("HTTP %d: %v", tc.status, item)
+		}
+		encoded, _ := json.Marshal(item)
+		if strings.Contains(string(encoded), "secret") {
+			t.Fatal("响应正文进入报告")
+		}
+	}
+	for status, want := range map[int]string{402: "billing_required", 413: "payload_too_large", 504: "upstream_timeout"} {
+		if got := classifyEndpointStatus(status); got != want {
+			t.Fatalf("HTTP %d: %s", status, got)
+		}
 	}
 }
 func TestAutoProxyFailureDoesNotUseDirectRoute(t *testing.T) {

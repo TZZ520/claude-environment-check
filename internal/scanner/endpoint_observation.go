@@ -224,8 +224,14 @@ func transportError(err error) string {
 
 // 响应内容只读取有限长度。只接受已知字段值，防止服务把敏感正文放进报告。
 func describeAPIResponse(resp *http.Response, item map[string]any) {
+	switch resp.Header.Get("X-Should-Retry") {
+	case "true":
+		item["should_retry"] = true
+	case "false":
+		item["should_retry"] = false
+	}
 	if r := strings.TrimSpace(resp.Header.Get("Retry-After")); r != "" {
-		if n, err := strconv.ParseUint(r, 10, 32); err == nil {
+		if n, err := strconv.ParseUint(r, 10, 31); err == nil {
 			item["retry_after"] = strconv.FormatUint(n, 10)
 		} else if d, err := http.ParseTime(r); err == nil {
 			item["retry_after"] = d.UTC().Format(http.TimeFormat)
@@ -238,6 +244,7 @@ func describeAPIResponse(resp *http.Response, item map[string]any) {
 		Error struct {
 			Type    string `json:"type"`
 			Code    string `json:"code"`
+			Message string `json:"message"`
 			Details struct {
 				Code string `json:"error_code"`
 			} `json:"details"`
@@ -252,23 +259,48 @@ func describeAPIResponse(resp *http.Response, item map[string]any) {
 	}
 	code := firstNonEmpty(envelope.Error.Details.Code, envelope.Error.Code)
 	switch code {
-	case "enforced_spend_limit_reached", "rate_limit_exceeded", "usage_tier_spend_limit_reached", "spend_limit_exceeded", "organization_spend_limit_reached", "workspace_spend_limit_reached", "contract_spend_limit_reached", "credit_balance_too_low", "insufficient_quota":
+	case "enforced_spend_limit_reached", "rate_limit_exceeded", "usage_tier_spend_limit_reached", "spend_limit_exceeded", "organization_spend_limit_reached", "workspace_spend_limit_reached", "contract_spend_limit_reached", "credit_balance_too_low", "insufficient_quota", "ramp_limit_exceeded", "request_body_too_large_after_decoding", "claude_code_key_creator_not_member":
 		item["error_code"] = code
 	}
+	if detail := documentedResponseDetail(resp.StatusCode, envelope.Error.Type, envelope.Error.Message); detail != "" {
+		item["response_detail"] = detail
+	}
+}
+
+// 仅保存官方文档明确列出的消息前缀所对应的类别。
+func documentedResponseDetail(status int, typ, message string) string {
+	if status == 400 && typ == "invalid_request_error" {
+		switch {
+		case strings.HasPrefix(message, "You have reached your specified workspace API usage limits"):
+			return "workspace_spend_limit"
+		case strings.HasPrefix(message, "You have reached your specified API usage limits"):
+			return "organization_spend_limit"
+		}
+	}
+	if status == 401 && typ == "authentication_error" && strings.HasPrefix(message, "CORS requests are not allowed for this Organization") {
+		return "browser_origin_restricted"
+	}
+	return ""
 }
 
 func classifyEndpointStatus(code int) string {
 	switch code {
 	case 401:
 		return "authentication_required"
+	case 402:
+		return "billing_required"
 	case 403:
 		return "forbidden"
 	case 404:
 		return "not_found"
+	case 413:
+		return "payload_too_large"
 	case 429:
 		return "rate_or_quota_limit"
 	case 451:
 		return "legal_restriction"
+	case 504:
+		return "upstream_timeout"
 	case 529:
 		return "overloaded"
 	}
@@ -294,6 +326,8 @@ func apiStatusSummary(name string, item map[string]any) string {
 	if code, ok := item["error_code"].(string); ok {
 		if strings.Contains(code, "spend_limit") {
 			msg += "，达到支出额度限制"
+		} else if code == "ramp_limit_exceeded" {
+			msg += "，请求量增长触发限流"
 		}
 		msg += " (" + code + ")"
 	}
@@ -302,6 +336,17 @@ func apiStatusSummary(name string, item map[string]any) string {
 	}
 	if retry, ok := item["retry_after"].(string); ok {
 		msg += "，Retry-After " + retry
+	}
+	switch item["response_detail"] {
+	case "organization_spend_limit":
+		msg += "，达到组织自设支出上限"
+	case "workspace_spend_limit":
+		msg += "，达到工作区自设支出上限"
+	case "browser_origin_restricted":
+		msg += "，组织设置限制浏览器直接访问"
+	}
+	if hint, ok := item["should_retry"].(bool); ok && !hint {
+		msg += "，响应明确建议停止重试"
 	}
 	return msg
 }

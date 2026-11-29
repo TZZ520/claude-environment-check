@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { scanEnvironment } from './browserScan'
 import type { Check, Report, Route, Status } from './types'
 import './style.css'
+import { OfficialServiceStatus } from '../../frontend/src/diagnostics/OfficialServiceStatus'
 import { DiagnosticWorkspace } from '../../frontend/src/diagnostics/Workspace'
 
 const defaultProbe = ''
@@ -109,6 +110,7 @@ function App() {
       {running && <p className="scan-progress" role="status" aria-live="polite">{progress}</p>}
       {error && <div className="error">{error}</div>}
       <DiagnosticWorkspace key={report?.generated_at||"initial"} report={report}/>
+      <OfficialServiceStatus/>
       {report ? <details className="panel"><summary>设备、网络和原始扫描证据</summary><ReportView report={report} expert={expert} setExpert={setExpert} /></details> : <Empty running={running} />}
     </main>
   </div>

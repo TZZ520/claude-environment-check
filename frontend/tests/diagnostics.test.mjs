@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { openReport, parseError, project, reportHTML } from '../src/diagnostics/report.ts'
+import { openReport, parseError, project, reportHTML, responseExplanation } from '../src/diagnostics/report.ts'
 
 const secrets=['sk-ant-secret-fixture','192.168.99.77','internal-host.example','C:\\Users\\private-fixture','line-private']
 const privateText=secrets.join(' ')
@@ -33,4 +33,63 @@ test('分享 JSON 和 HTML 同样隐藏自由文本并保留网络子结果',()=
 test('拒绝畸形输入，不渲染导入文件的脚本',()=>{
  assert.throws(()=>openReport('<script>alert(1)</script>'));assert.throws(()=>openReport('{"checks":[]}'))
  assert.throws(()=>openReport('x'.repeat(2*1024*1024+1)));assert.throws(()=>parseError(secrets[0]))
+})
+test('按官方结构区分支出上限、浏览器访问限制、账单、过载和请求大小',()=>{
+ const fixtures=[
+  [400,'invalid_request_error','You have reached your specified workspace API usage limits','workspace_spend_limit'],
+  [400,'invalid_request_error','You have reached your specified API usage limits','organization_spend_limit'],
+  [401,'authentication_error','CORS requests are not allowed for this Organization because of its settings','browser_origin_restricted'],
+  [403,'permission_error','You have reached your specified API usage limits',undefined],
+ ]
+ for(const [status,type,message,detail] of fixtures) {
+  const result=parseError('API Error: '+status+' '+JSON.stringify({error:{type,message}}))
+  assert.equal(result.response_detail,detail)
+ }
+ for(const [status,fragment] of [[402,'账单'],[413,'请求大小'],[504,'服务端处理超时'],[529,'过载']]) {
+  assert.match(responseExplanation(parseError('HTTP '+status).status_code),new RegExp(fragment))
+ }
+ const ramp=parseError(JSON.stringify({status:429,error:{type:'rate_limit_error',details:{error_code:'ramp_limit_exceeded'}},headers:{'X-Should-Retry':'true','Retry-After':'10'}}))
+ assert.equal(ramp.should_retry,true);assert.equal(ramp.retry_after_seconds,10)
+ assert.match(responseExplanation(ramp.status_code,ramp.error_type,ramp.error_code),/增长/)
+ const plain=parseError('HTTP 429\nX-Should-Retry: false')
+ assert.equal(plain.should_retry,false);assert.equal(plain.error_code,undefined)
+ const nestedMessage=parseError(JSON.stringify({status:429,error:{type:'rate_limit_error',message:'Example: enforced_spend_limit_reached'}}))
+ assert.equal(nestedMessage.error_code,undefined)
+})
+test('同一流的 HTTP 状态和 SSE 错误独立导出，正文不能触发错误或停用提示',()=>{
+ const event='event: error\r\ndata: '+JSON.stringify({type:'error',error:{type:'overloaded_error',message:privateText},status:529})
+ const obs=parseError('HTTP/2 200\r\nContent-Type: text/event-stream\r\n\r\n'+event)
+ assert.equal(obs.status_code,200);assert.equal(obs.stream_error,true);assert.equal(obs.error_type,'overloaded_error')
+ assert.equal(parseError(event).status_code,undefined)
+ const delta='event: content_block_delta\ndata: '+JSON.stringify({type:'content_block_delta',delta:{text:'HTTP 429 overloaded_error. Your account is suspended.'}})
+ const clean=parseError('HTTP/1.1 200 OK\n\n'+delta)
+ assert.equal(clean.status_code,200);assert.equal(clean.stream_error,undefined);assert.equal(clean.error_type,undefined);assert.equal(clean.account_notice,undefined)
+ assert.throws(()=>parseError('event: error\ndata: {"type":"message","error":{"type":"api_error"}}'))
+ const safe=project(sample,obs)
+ for(const content of [JSON.stringify(safe),reportHTML(safe)]) {
+  assert.deepEqual(openReport(content).imported_error,safe.imported_error)
+  for(const secret of secrets) assert.ok(!content.includes(secret))
+ }
+})
+test('请求拒绝只从 Messages 顶层停止原因读取',()=>{
+ const obs=parseError('HTTP 200\n'+JSON.stringify({type:'message',role:'assistant',stop_reason:'refusal',content:[{text:privateText}],stop_details:{explanation:privateText}}))
+ assert.equal(obs.status_code,200);assert.equal(obs.stop_reason,'refusal');assert.equal(obs.account_notice,undefined)
+ assert.throws(()=>parseError(JSON.stringify({type:'message',content:[{stop_reason:'refusal'}]})))
+ for(const content of [JSON.stringify(project(sample,obs)),reportHTML(project(sample,obs))]) {
+  assert.equal(openReport(content).imported_error.stop_reason,'refusal');for(const secret of secrets)assert.ok(!content.includes(secret))
+ }
+})
+test('分享与重开保留证书状态、文件数量和官方错误枚举，屏蔽路径及未知值',()=>{
+ const input={...sample,checks:[
+  {id:'network.certificates',status:'warn',evidence:{ca_state:'partial_pem',ca_count:2,ca_expired:1,ca_future:0,client_cert_state:privateText,key_state:'empty',pair_state:'both_configured',ca_path:privateText}},
+  {id:'anthropic.access',status:'warn',evidence:{attempts:{root:{status:402,interpretation:'billing_required',should_retry:false}}}}
+ ]}
+ const safe=project(input)
+ for(const data of [JSON.stringify(safe),reportHTML(safe)]) {
+  const [cert,access]=openReport(data).checks
+  assert.equal(cert.id,'network.certificates');assert.equal(cert.evidence.ca_count,2);assert.equal(cert.evidence.ca_future,0)
+  assert.equal(cert.evidence.key_state,'empty');assert.equal(cert.evidence.client_cert_state,undefined)
+  assert.equal(access.evidence.attempts.root.should_retry,false);assert.equal(access.evidence.attempts.root.interpretation,'billing_required')
+  for(const secret of secrets) assert.ok(!data.includes(secret))
+ }
 })

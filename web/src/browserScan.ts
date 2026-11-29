@@ -88,7 +88,7 @@ export async function scanEnvironment(opts: ScanOptions, onProgress: (message: s
 
   return {
     schema_version: '2.0.0',
-    tool_version: '0.3.0-web',
+    tool_version: '0.3.1-web',
     rules_version: '2026.11.30-web',
     generated_at: new Date().toISOString(),
     duration_ms: Date.now() - started,
