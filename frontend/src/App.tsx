@@ -82,10 +82,10 @@ export default function App(){
    <ScanStatusPanel mode="desktop" report={loaded??report} viewingSaved={!!loaded} running={running} error={error} onScan={run} language={lang}/>
    <DiagnosticWorkspace key={report?.generated_at||"initial"} report={report} loaded={loaded} setLoaded={setLoaded} save={api.saveShare} openFile={api.openShare}/>
    <OfficialServiceStatus/>
-   {report&&<details className="panel detail-panel"><summary>{t.deviceDetails}</summary><Dashboard report={report} expert={expert} setExpert={setExpert} t={t} lang={lang}/></details>}
+   {!loaded&&report&&<details className="panel detail-panel"><summary>{t.deviceDetails}</summary><Dashboard report={report} expert={expert} setExpert={setExpert} t={t} lang={lang}/></details>}
   </main>
   {settings&&<SettingsPanel opts={opts} setOpts={setOpts} close={()=>setSettings(false)} t={t}/>}
-  <footer>v0.3.2{report&&' · '+t.rules+' '+report.rules_version}</footer>
+  <footer>v0.3.2{!loaded&&report&&' · '+t.rules+' '+report.rules_version}</footer>
  </div>
 }
 
