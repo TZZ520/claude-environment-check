@@ -56,6 +56,21 @@ function documentedDetail(status:number|undefined, type:string|undefined, messag
  }
  if(status===401 && type==='authentication_error' && message.startsWith('CORS requests are not allowed for this Organization')) return 'browser_origin_restricted'
 }
+function accountNotice(message:string) {
+ // 仅检查通知自身的开头，保留问号，避免把帮助文章、转述或举例当成本人通知。
+ const text=message.trim().replace(/^HTTP(?:\/[\d.]+)?\s+[1-5]\d{2}(?:[ \t]+[\w -]+)?[ \t]*\n/i,'')
+  .replace(/^(?:(?:API\s+)?error|错误)\s*[:：]\s*(?:[1-5]\d{2}\s*[:：-]?\s*)?/i,'').trim()
+ const first=text.match(/^[^.!?。！？\n]+[.!?。！？]?/)?.[0]?.trim()??''
+ if(!first||/[?？]|(?:吗|么|嘛)[。！]?$/.test(first)) return undefined
+ const statement=first.replace(/[.!。！]$/,'').trim()
+ const endEN='(?:\\s+(?:for|due to|because of|by|until)\\s+[^?;:“”"]+)?$'
+ if(/\b(?:if|unless|maybe|might|whether|not|never|may|could|would|example|when|previously|but|restored|reactivated|reinstated)\b/i.test(statement)) return undefined
+ if(new RegExp('^(?:your|this|the) (?:organization|organisation) (?:is|has been) (?:paused|on hold)'+endEN,'i').test(statement)) return 'organization_paused'
+ if(new RegExp('^(?:your|this|the) account (?:is|has been|was) (?:disabled|suspended|deactivated)'+endEN,'i').test(statement)) return 'account_disabled'
+ if(/^(?:您的|你的|此|本)?组织(?:已被|已|被)暂停$/.test(statement)) return 'organization_paused'
+ if(/^(?:您的|你的|此|本)?(?:账号|账户|帐号)(?:已被|已|被)(?:停用|暂停|禁用)$/.test(statement)) return 'account_disabled'
+ return undefined
+}
 export function parseError(input: string): ErrorObservation {
  if(input.length>65536) throw Error('报错超过 64 KiB，请选择含状态码或错误类型的片段。')
  const text=input.replace(/\r\n?/g,'\n').trim()
@@ -74,9 +89,7 @@ export function parseError(input: string): ErrorObservation {
  const errorType=member(e.type??j.error_type, errors)??errors.find(k=>new RegExp('\\b'+k+'\\b').test(legacyText))
  const errorCode=member(obj(e.details).error_code??e.code??j.error_code,detailCodes)??detailCodes.find(k=>new RegExp('\\b'+k+'\\b').test(legacyText))
  const message=typeof e.message==='string'?e.message:typeof j.message==='string'?j.message:legacyText
- const sentences=message.toLowerCase().split(/[.!?。！？\n]/).filter(s=>!/(?:\b(?:if|unless|maybe|might|whether|not|never|may|could|would|example|when|previously)\b|如果|若|是否|未被|没有|并未|并非|可能|曾经|示例)/.test(s))
- const has=(re:RegExp)=>sentences.some(sentence=>re.test(sentence))
- const notice=has(/(?:your|this|the) (?:organization|organisation) (?:is|has been) (?:paused|on hold)\b|组织(?:已被|已|被)暂停/)?'organization_paused':has(/(?:your|this|the) account (?:is|has been|was) (?:disabled|suspended|deactivated)\b|(?:您的|你的|此)?账号(?:已被|已|被)(?:停用|暂停|禁用)/)?'account_disabled':undefined
+ const notice=accountNotice(message)
  const retryHint=header('x-should-retry')
  const stopReason=j.type==='message'&&j.stop_reason==='refusal'?'refusal':undefined
  const result=normalizeError({status_code:status,error_type:errorType,error_code:errorCode,response_detail:documentedDetail(status,errorType,message),stream_error:envelope?true:undefined,stop_reason:stopReason,should_retry:retryHint==='true'?true:retryHint==='false'?false:undefined,account_notice:notice,...retry(header('retry-after'))})

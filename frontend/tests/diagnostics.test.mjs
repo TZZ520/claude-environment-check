@@ -22,6 +22,17 @@ test('仅明确的停用或暂停消息提供复核入口',()=>{
  assert.equal(parseError('Your organization is on hold').account_notice,'organization_paused')
  for(const example of ['Your account is not suspended','If your account is suspended, contact support.','如果您的账号已被停用，联系支持。','Your account might be disabled.'])assert.throws(()=>parseError(example))
 })
+test('中英文问句、转述、示例和恢复状态不生成账号停用通知',()=>{
+ for(const text of ['Why does it say your account has been suspended?','Your account is suspended?','你的账号已被停用吗？','您的组织已被暂停？',
+  'The help article says "Your account has been suspended."','Example:\nYour organization is on hold.','引用：\n您的账号已被停用。',
+  '“您的账号已被停用”。','Your account was suspended but is now active.','您的账号已被停用过，后来恢复了。']) {
+  assert.equal(parseError(JSON.stringify({status:403,error:{type:'permission_error',message:text}})).account_notice,undefined,text)
+ }
+ for(const [text,notice] of [['您的账号已被停用。','account_disabled'],['您的组织已被暂停！','organization_paused'],['Your account has been suspended for violating the Usage Policy.','account_disabled'],
+  ['HTTP/2 403 Forbidden\nYour organization is on hold.','organization_paused'],['API Error: 403: Your account has been suspended. Contact support.','account_disabled']]) {
+  assert.equal(parseError(text).account_notice,notice,text)
+ }
+})
 test('分享 JSON 和 HTML 同样隐藏自由文本并保留网络子结果',()=>{
  const clean=project(sample,parseError('API Error: 429\nRetry-After: 0\n'+secrets[0]))
  const json=JSON.stringify(clean),html=reportHTML(clean)
