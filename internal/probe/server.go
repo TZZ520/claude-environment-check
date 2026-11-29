@@ -75,7 +75,13 @@ func New(cfg Config) (*Server, error) {
 	if cfg.AnswerIPv4 == nil {
 		cfg.AnswerIPv4 = net.ParseIP("192.0.2.1")
 	}
-	cfg.Zone = dns.Fqdn(cfg.Zone)
+	// An empty zone means DNS observation is disabled, not the DNS root zone.
+	cfg.Zone = strings.TrimSpace(cfg.Zone)
+	if cfg.Zone == "." {
+		cfg.Zone = ""
+	} else if cfg.Zone != "" {
+		cfg.Zone = dns.Fqdn(cfg.Zone)
+	}
 	s := &Server{cfg: cfg, sessions: map[string]*session{}, limiter: map[string]*rateWindow{}, upgrader: websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }, ReadBufferSize: 1024, WriteBufferSize: 1024}}
 	if cfg.GeoIPCityPath != "" {
 		db, err := geoip2.Open(cfg.GeoIPCityPath)
@@ -278,7 +284,14 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.sessions[id] = ss
 	s.mu.Unlock()
-	writeJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": ss.Expires.UTC(), "dns_name": id + "." + s.cfg.Zone})
+	// DNS names are case-insensitive, whereas the base64url session ID is not.
+	// Encode the existing ID as a DNS-safe, reversible lowercase label; do not
+	// change the token or its HMAC format.
+	dnsName := ""
+	if s.cfg.Zone != "" {
+		dnsName = hex.EncodeToString([]byte(id)) + "." + s.cfg.Zone
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": ss.Expires.UTC(), "dns_name": dnsName})
 }
 
 func (s *Server) observe(w http.ResponseWriter, r *http.Request) {
@@ -347,19 +360,27 @@ func (s *Server) DNSHandler() dns.Handler {
 			_ = w.WriteMsg(m)
 			return
 		}
-		id := strings.TrimSuffix(name, "."+zone)
-		if strings.Contains(id, ".") {
+		label := strings.TrimSuffix(name, "."+zone)
+		if strings.Contains(label, ".") {
 			m.Rcode = dns.RcodeNameError
 			_ = w.WriteMsg(m)
 			return
 		}
+		idBytes, err := hex.DecodeString(label)
+		if err != nil || len(idBytes) == 0 {
+			m.Rcode = dns.RcodeNameError
+			_ = w.WriteMsg(m)
+			return
+		}
+		id := string(idBytes)
 		s.mu.Lock()
 		ss, ok := s.sessions[id]
-		if ok && time.Now().Before(ss.Expires) {
+		valid := ok && time.Now().Before(ss.Expires)
+		if valid {
 			ss.DNSIP = remoteIP(w.RemoteAddr().String())
 		}
 		s.mu.Unlock()
-		if !ok {
+		if !valid {
 			m.Rcode = dns.RcodeNameError
 			_ = w.WriteMsg(m)
 			return

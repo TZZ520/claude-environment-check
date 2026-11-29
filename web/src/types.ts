@@ -43,8 +43,8 @@ export interface Report {
   platform: Record<string, unknown>
   routes: Route[]
   checks: Check[]
-  compatibility_score: number
-  region_exposure_score: number
+  compatibility_score?: number
+  region_exposure_score?: number
   coverage: number
   evidence: Evidence[]
   recommendations: string[]

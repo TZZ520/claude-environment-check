@@ -4,9 +4,10 @@
 
 **Claude Environment Check** 是面向 **Claude Code / Anthropic** 的非官方环境诊断工具，用于检查本地网络、代理、DNS、TLS、WebSocket 和客户端配置等可观测信息，帮助排查连接问题。
 
-本项目包含两个版本：
+本项目有三个入口：
 
 - **PC 本地端 / Windows 桌面端**：检测能力更完整，适合认真排查电脑本机环境。
+- **本机网页端**：主动启动本地程序后，在浏览器访问本机页面并调用本机检测核心；无需另租服务器。
 - **独立网页版**：打开网址即可检测，适合快速自测浏览器和当前网络出口，但权限有限。
 
 > 说明：本项目不声称掌握 Anthropic 内部风控算法，只展示可观测事实和保守启发式判断。它不是绕过工具，不提供违规规避教程。
@@ -15,13 +16,19 @@ Anthropic 使用 IP 和其他信号推断国家或地区；这些安全和反滥
 
 ---
 
+## 0.3.0 本地版
+
+完整解压本地验收包后，双击 **启动本机网页检测.cmd**，或打开 **build/bin/ClaudeEnvironmentCheck.exe**。点击检测后可按路径展开 DNS、TCP、TLS 和服务响应，或粘贴一次已发生的报错。两个入口均提供参考目录、报告回读和脱敏导出。参考项目与用途见[来源目录](docs/diagnostics-notes.md)。
+
 ## 立即使用
 
 ### 1. 下载 PC / Windows 本地端
 
 请到 GitHub Releases 下载 Windows 压缩包：
 
-[下载最新版 Windows / PC 端](https://github.com/TZZ520/claude-environment-check/releases/latest)
+[查看 Windows / PC 发行包](https://github.com/TZZ520/claude-environment-check/releases/latest)
+
+注意：发行包版本可能落后于 `main` 源码，请先核对 Releases 页面中的版本号。
 
 下载后解压，运行：
 
@@ -42,8 +49,9 @@ build/bin/probe-server.exe
 
 [https://tzz520.github.io/claude-environment-check/](https://tzz520.github.io/claude-environment-check/)
 
-网页版不需要安装软件，直接打开网页即可检测。  
-但网页版受浏览器权限限制，不能读取本机系统代理、PAC、本机 DNS 配置、证书库、Claude Code 安装状态等信息。
+网页版不需要安装软件，但它是独立的静态页面，**不会自动启动或连接本机程序**。它只能观察浏览器允许访问的信息；本机系统代理、PAC、DNS 配置、证书库和 Claude Code 安装状态需要桌面端检测。公网 Probe 未配置时，依赖 Probe 的 DNS、TLS 和 WebSocket 出口观测无法进行，详情见[网页版说明](docs/web-version.md)。
+
+如需使用浏览器查看本机检测结果，请在 Windows 发行包中运行 `启动本机网页检测.cmd`；程序会在本机回环地址启动检测服务并打开浏览器。关闭启动窗口可停止服务。该功能不会把本机服务发布到互联网，也不能代替公网 DNS 或 TLS 观测。
 
 ---
 
@@ -80,7 +88,7 @@ build/bin/probe-server.exe
 ### 网页版可检测
 
 - 浏览器语言、时区、UTC 偏移、日期/数字格式、平台信息。
-- 浏览器访问 Anthropic 端点的基础连通性。
+- 浏览器对 Anthropic 端点发起请求；不透明响应不能证明 HTTP 状态或账号可用。
 - 当前公网出口 IP。
 - 在有可用 Probe 时观察 WebSocket 出口信息。
 - 浏览器连接 Probe 时的 TLS / JA3 观测。
@@ -89,9 +97,9 @@ build/bin/probe-server.exe
 
 ---
 
-## 评分说明
+## 报告读法
 
-界面展示检测覆盖率及各项检查结果；测不到的项目会标记为未知。为兼容旧版，部分 JSON 报告仍含自定义评分字段，但它们并非经过校准的概率，也不代表实际所在地、平台风控结果或账号安全。请以每项检测的事实和局限为准。
+0.3.0 按观测展示结果。系统语言、时区和代码页作为设备配置显示；旧 JSON 可在报告入口打开。部分子请求超时时，展开对应检查查看具体路径和原因。
 
 ---
 

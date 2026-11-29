@@ -8,13 +8,12 @@ import (
 )
 
 type Manifest struct {
-	Version              string         `json:"version"`
-	UpdatedAt            string         `json:"updated_at"`
-	Unofficial           bool           `json:"unofficial"`
-	OfficialSources      []string       `json:"official_sources"`
-	CompatibilityWeights map[string]int `json:"compatibility_weights"`
-	RegionRiskWeights    map[string]int `json:"region_risk_weights"`
-	Notes                string         `json:"notes"`
+	Version         string         `json:"version"`
+	UpdatedAt       string         `json:"updated_at"`
+	Unofficial      bool           `json:"unofficial"`
+	OfficialSources []string       `json:"official_sources"`
+	CoverageWeights map[string]int `json:"coverage_weights"`
+	Notes           string         `json:"notes"`
 }
 
 func Parse(data []byte) (Manifest, error) {

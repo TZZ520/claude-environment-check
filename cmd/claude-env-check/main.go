@@ -2,16 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"time"
 
 	"claude-environment-check/internal/model"
 	"claude-environment-check/internal/redact"
@@ -44,15 +41,15 @@ func scan(args []string) {
 	jsonPath := fs.String("json", "", "write redacted JSON report")
 	authenticated := fs.Bool("authenticated", false, "use ANTHROPIC_API_KEY for an optional authentication check")
 	doctor := fs.Bool("doctor", false, "run claude doctor with explicit consent")
-	noFallback := fs.Bool("no-public-fallback", false, "disable public IP/DoH fallback services")
+	noFallback := fs.Bool("no-public-fallback", false, "disable public IP fallback services (network checks still run)")
 	_ = fs.Parse(args)
 	r := scanner.New().Scan(context.Background(), model.ScanOptions{Profile: *profile, ProbeURL: *probe, TimeoutSeconds: *timeout, PublicFallback: !*noFallback, Authenticated: *authenticated, RunDoctor: *doctor})
-	fmt.Printf("\nClaude Environment Check (非官方)\n检测覆盖率: %d%%\n旧版 JSON 中的自定义评分不是成功概率或平台风控结果。\n\n", r.Coverage)
+	fmt.Printf("\nClaude Environment Check (非官方)\n有明确结果的检查权重: %d%%\n\n", r.Coverage)
 	for _, c := range r.Checks {
 		fmt.Printf("%-7s %-24s %s\n", c.Status, c.Title, c.Summary)
 	}
 	if *jsonPath != "" {
-		b, err := redact.JSON(r)
+		b, err := redact.ShareJSON(r)
 		if err != nil {
 			fatal(err)
 		}
@@ -62,25 +59,6 @@ func scan(args []string) {
 		abs, _ := filepath.Abs(*jsonPath)
 		fmt.Println("\nJSON:", abs)
 	}
-}
-
-func serveUI(args []string) {
-	fs := flag.NewFlagSet("serve-ui", flag.ExitOnError)
-	addr := fs.String("listen", "127.0.0.1:0", "local listen address")
-	_ = fs.Parse(args)
-	ln, err := net.Listen("tcp", *addr)
-	if err != nil {
-		fatal(err)
-	}
-	url := "http://" + ln.Addr().String()
-	fmt.Println("Local UI:", url)
-	openBrowser(url)
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, "<!doctype html><meta charset=utf-8><title>Claude Environment Check</title><style>body{font:16px system-ui;max-width:760px;margin:10vh auto;padding:24px;background:#0b1020;color:#eef}button{padding:12px 18px}</style><h1>Claude Environment Check</h1><p>Use the desktop application for the full interactive UI, or run <code>claude-env-check scan --json report.json</code>.</p>")
-	})
-	server := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
-	fatal(server.Serve(ln))
 }
 
 func openBrowser(u string) {
@@ -103,5 +81,3 @@ func fatal(err error) {
 	fmt.Fprintln(os.Stderr, "error:", err)
 	os.Exit(1)
 }
-
-var _ = json.Valid

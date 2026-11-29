@@ -2,7 +2,7 @@
 
 ## 验证范围
 
-本项目检查工具进程可观察的网络和配置，不掌握 Anthropic 内部规则；不同进程、浏览器和 Claude Desktop 的实际网络路径可能不同。覆盖率表示本次完成检查的比例，不是账号安全或成功概率。旧版 JSON 中两个评分字段仅为兼容保留，不应据此做账号或地区判断。
+本项目检查工具进程可观察的网络和配置，不掌握 Anthropic 内部规则；不同进程、浏览器和 Claude Desktop 的实际网络路径可能不同。覆盖率表示本次完成检查的比例，不是账号安全或成功概率。0.3.0 只显示观测结果；打开旧报告时忽略原有评分。
 
 检测可能访问 Anthropic 和第三方服务并暴露请求出口 IP；导出报告也可能含网络和系统信息。不要向他人提供密钥、代理密码或未检查的报告。
 
@@ -11,8 +11,6 @@
 在 Windows 项目根目录安装 Go 1.26.10 或更新的受支持版本（项目最低要求见 `go.mod`）以及 Node.js 后执行：
 
 ```powershell
-go test ./...
-go vet ./...
 Push-Location frontend
 npm ci
 npm run build
@@ -21,6 +19,8 @@ Push-Location web
 npm ci
 npm run build
 Pop-Location
+go test ./...
+go vet ./...
 .\scripts\build-windows.ps1
 ```
 
@@ -31,7 +31,7 @@ Pop-Location
 .\build\bin\claude-env-check.exe scan --no-public-fallback --json report.json
 ```
 
-`--no-public-fallback` 仅关闭程序所定义的公网 IP/DoH 备用服务，并非完全离线模式。API Key 和 `claude doctor` 检测均需明确主动启用；不必提供密钥即可验证基本诊断。
+`--no-public-fallback` 仅关闭程序所定义的公网 IP 备用服务，并非完全离线模式。API Key 和 `claude doctor` 检测均需明确主动启用；不必提供密钥即可验证基本诊断。
 
 ## 结果判读
 

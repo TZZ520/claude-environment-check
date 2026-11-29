@@ -1,7 +1,7 @@
 name: claude-environment-check
 arch: ${ARCH}
 platform: linux
-version: 0.2.0
+version: 0.3.0
 section: utils
 priority: optional
 maintainer: Claude Environment Check contributors

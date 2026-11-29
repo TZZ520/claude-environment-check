@@ -3,9 +3,9 @@ package model
 import "time"
 
 const (
-	SchemaVersion = "1.0.0"
-	ToolVersion   = "0.2.0"
-	RulesVersion  = "2026.07.04-1"
+	SchemaVersion = "2.0.0"
+	ToolVersion   = "0.3.0"
+	RulesVersion  = "2026.11.30-1"
 )
 
 type Status string
@@ -32,11 +32,14 @@ type TLSInfo struct {
 type Route struct {
 	Name             string         `json:"name"`
 	Proxy            string         `json:"proxy,omitempty"`
+	EgressProxy      string         `json:"egress_proxy,omitempty"`
 	PublicIP         string         `json:"public_ip,omitempty"`
 	Country          string         `json:"country,omitempty"`
 	CountryCode      string         `json:"country_code,omitempty"`
 	ASN              string         `json:"asn,omitempty"`
 	Organization     string         `json:"organization,omitempty"`
+	GeoSource        string         `json:"geo_source,omitempty"`
+	GeoError         string         `json:"geo_error,omitempty"`
 	Source           string         `json:"source,omitempty"`
 	HTTPStatus       int            `json:"http_status,omitempty"`
 	LatencyMS        int64          `json:"latency_ms,omitempty"`
@@ -88,21 +91,20 @@ type Platform struct {
 }
 
 type Report struct {
-	SchemaVersion       string         `json:"schema_version"`
-	ToolVersion         string         `json:"tool_version"`
-	RulesVersion        string         `json:"rules_version"`
-	GeneratedAt         time.Time      `json:"generated_at"`
-	DurationMS          int64          `json:"duration_ms"`
-	Platform            Platform       `json:"platform"`
-	Routes              []Route        `json:"routes"`
-	Checks              []Check        `json:"checks"`
-	CompatibilityScore  int            `json:"compatibility_score"`
-	RegionExposureScore int            `json:"region_exposure_score"`
-	Coverage            int            `json:"coverage"`
-	Evidence            []Evidence     `json:"evidence"`
-	Recommendations     []string       `json:"recommendations"`
-	PrivacyRedactions   []string       `json:"privacy_redactions"`
-	Metadata            map[string]any `json:"metadata,omitempty"`
+	SchemaVersion string    `json:"schema_version"`
+	ToolVersion   string    `json:"tool_version"`
+	RulesVersion  string    `json:"rules_version"`
+	GeneratedAt   time.Time `json:"generated_at"`
+	DurationMS    int64     `json:"duration_ms"`
+	Platform      Platform  `json:"platform"`
+	Routes        []Route   `json:"routes"`
+	Checks        []Check   `json:"checks"`
+
+	Coverage          int            `json:"coverage"`
+	Evidence          []Evidence     `json:"evidence"`
+	Recommendations   []string       `json:"recommendations"`
+	PrivacyRedactions []string       `json:"privacy_redactions"`
+	Metadata          map[string]any `json:"metadata,omitempty"`
 }
 
 type ScanOptions struct {

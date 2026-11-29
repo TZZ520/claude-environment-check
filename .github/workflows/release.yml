@@ -25,7 +25,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev
       - run: npm ci && npm run build
         working-directory: frontend
-      - run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
+      - run: npm ci && npm run build
+        working-directory: web
+      - run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
       - if: runner.os == 'macOS'
         run: CGO_LDFLAGS="-framework UniformTypeIdentifiers" wails build -clean
       - if: runner.os != 'macOS'

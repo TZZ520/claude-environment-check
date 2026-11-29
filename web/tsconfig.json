@@ -5,6 +5,7 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "allowJs": false,
     "skipLibCheck": true,
+    "paths": {"react": ["./node_modules/@types/react/index.d.ts"], "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"]},
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
     "strict": true,

@@ -4,7 +4,7 @@ type ProbeSession = { token: string; dns_name?: string }
 type Observe = { ip?: string; country?: string; countryCode?: string; country_code?: string; asn?: string | number; organization?: string; tls?: Record<string, unknown>; http_version?: string }
 type DNSObserve = { observed?: boolean; resolver_ip?: string; country?: string; country_code?: string; asn?: string | number; organization?: string }
 
-export async function scanEnvironment(opts: ScanOptions): Promise<Report> {
+export async function scanEnvironment(opts: ScanOptions, onProgress: (message: string) => void = () => {}): Promise<Report> {
   const started = Date.now()
   const timeoutMs = Math.max(3000, (Number(opts.timeout_seconds) || 8) * 1000)
   const platform = collectPlatform()
@@ -12,59 +12,70 @@ export async function scanEnvironment(opts: ScanOptions): Promise<Report> {
   const routes: Route[] = []
   const evidence: Evidence[] = []
 
+  onProgress('已读取浏览器信息，正在检查 Probe 配置。')
   checks.push(browserProfileCheck(platform))
 
   const probe = normalizeProbe(opts.probe_url)
   let session: ProbeSession | null = null
   if (probe) {
     try {
+      onProgress('正在创建 Probe 会话并观察浏览器出口。')
       session = await withTimeout(createSession(probe), timeoutMs, 'Probe 会话超时')
       const obs = await withTimeout(observeProbe(probe, session.token), timeoutMs, 'Probe 出口观察超时')
       const route = routeFromObserve(obs, 'browser-probe', probe)
       routes.push(route)
-      checks.push(check('route.web_probe', 'proxy', '网页观察到的公网出口', route.public_ip ? 'pass' : 'unknown', route.public_ip ? 'Probe 看到的公网出口：' + route.public_ip + ' ' + (route.country_code || '') : 'Probe 没有返回公网出口。', 20, Boolean(route.public_ip), probe, { observe: obs }))
-      checks.push(check('tls.web_probe', 'tls', '浏览器 TLS 指纹观察', obs.tls ? 'pass' : 'unknown', obs.tls ? '已记录浏览器访问 Probe 时的 TLS/JA3 信息；这不代表 Claude Code 客户端。' : 'Probe 没有返回 TLS 信息。', 10, Boolean(obs.tls), probe, obs.tls || {}))
+      const nonPublic = Boolean(obs.ip && isIPAddress(obs.ip) && !isPublicAddress(obs.ip))
+      checks.push(check('route.web_probe', 'proxy', 'Probe 观察到的来源地址', route.public_ip ? 'pass' : 'unknown', route.public_ip ? 'Probe 看到的来源地址为非私有地址；它是否代表目标服务的出口仍需核对。' : nonPublic ? 'Probe 看到的是回环、私网或保留地址，不能作为公网出口。' : 'Probe 未返回可判断的公网来源地址。', 20, Boolean(route.public_ip), probe, { observe: obs }))
+      const hasTLS = Boolean(obs.tls && ['version', 'ja3', 'ja3_hash'].some(key => typeof obs.tls?.[key] === 'string' && String(obs.tls[key]).trim()))
+      checks.push(check('tls.web_probe', 'tls', '浏览器 TLS 指纹观察', hasTLS ? 'pass' : 'unknown', hasTLS ? 'Probe 返回了 TLS 版本或 JA3 信息；这不代表 Claude Code 客户端。' : 'Probe 未返回 TLS 版本或 JA3；HTTP 连接及前置代理终止 TLS 都可能导致无法观察。', 10, hasTLS, probe, obs.tls || {}))
     } catch (err) {
       checks.push(unknown('route.web_probe', 'proxy', '网页观察到的公网出口', '自建 Probe 不可用：' + errorText(err), 20, probe))
       checks.push(unknown('tls.web_probe', 'tls', '浏览器 TLS 指纹观察', '没有可用 Probe，无法观察 TLS 指纹。', 10, probe))
     }
   } else {
+    onProgress('未配置 Probe，DNS、WebSocket 和 TLS 观察将标记为无法判断。')
     checks.push(unknown('route.web_probe', 'proxy', '网页观察到的公网出口', '未填写 Probe 地址；如需有限公网 IP 查询，可选择公开回退服务。', 20, 'browser'))
     checks.push(unknown('tls.web_probe', 'tls', '浏览器 TLS 指纹观察', '未填写 Probe 地址，无法观察 TLS 指纹。', 10, 'browser'))
   }
 
-  if (!routes.length && opts.public_fallback) {
+  if (!routes.some(route => route.public_ip) && opts.public_fallback) {
     try {
-      const route = await withTimeout(publicFallback(), timeoutMs, '公开 IP 服务超时')
+      const { route, failures } = await publicFallback(timeoutMs, onProgress)
       routes.push(route)
-      checks.push(check('route.public_fallback', 'proxy', '公开服务看到的公网出口', route.public_ip ? 'warn' : 'unknown', route.public_ip ? '公开服务看到公网出口：' + route.public_ip + ' ' + (route.country_code || '') : '公开服务未返回公网出口。', 10, Boolean(route.public_ip), route.source || 'public', { route }))
+      checks.push(check('route.public_fallback', 'proxy', '公开服务看到的公网出口', route.public_ip ? 'pass' : 'unknown', route.public_ip ? '已通过 ' + route.source + ' 观察到公网出口。该服务不提供地区或账号状态。' + (failures.length ? ' 前序服务未成功：' + failures.join('；') : '') : '公开服务未返回公网出口。', 10, Boolean(route.public_ip), route.source || 'public', { route, failures }))
     } catch (err) {
       checks.push(unknown('route.public_fallback', 'proxy', '公开服务看到的公网出口', '公开回退服务不可用：' + errorText(err), 10, 'public fallback'))
     }
   }
 
-  const route = routes[0]
+  const route = routes.find(r => r.public_ip) || routes[0]
   checks.push(ipTypeCheck(route))
 
   if (probe && session) {
-    const ws = await websocketCheck(probe, session.token, route?.public_ip, timeoutMs)
+    onProgress('正在检查 Probe 的 WebSocket 和 DNS 观察。')
+    const probeRoute = routes.find(r => r.name === 'browser-probe')
+    const ws = await websocketCheck(probe, session.token, probeRoute?.public_ip, timeoutMs)
     checks.push(ws.check)
-    if (route && ws.ip) {
-      route.websocket = ws.check.status
-      route.websocket_ip = ws.ip
+    if (probeRoute && ws.ip) {
+      probeRoute.websocket = ws.check.status
+      probeRoute.websocket_ip = ws.ip
     }
     checks.push(await dnsCheck(probe, session, timeoutMs))
   } else {
     checks.push(unknown('websocket.web_probe', 'websocket', 'WebSocket 出口观察', '未填写 Probe 地址，无法比较 WebSocket 出口。', 10, 'browser'))
     checks.push(unknown('dns.web_probe', 'dns', 'DNS 解析出口观察', '未填写 Probe 地址，无法观察 DNS 解析器出口。', 10, 'browser'))
+    if (opts.public_fallback) {
+      onProgress('正在测试到 Postman 公共服务的 WebSocket 握手。')
+      checks.push(await publicWebSocketCheck(timeoutMs))
+    }
   }
 
+  onProgress('正在发起 Claude 官方服务的浏览器基础请求。')
   checks.push(await anthropicCheck(timeoutMs))
   checks.push(unknown('local.proxy.web_limit', 'proxy', '系统代理/PAC 读取', '网页没有本地权限，不能读取系统代理、PAC 或代理认证信息。', 5, 'browser limitation'))
   checks.push(unknown('local.ca.web_limit', 'tls', '系统证书库读取', '网页没有本地权限，不能读取系统 CA、企业证书或证书替换情况。', 5, 'browser limitation'))
   checks.push(unknown('local.claude.web_limit', 'system', 'Claude Code 安装状态', '网页没有本地权限，不能检查 Claude Code 是否安装或登录。', 5, 'browser limitation'))
 
-  const scores = calculateScore(checks, routes, platform, evidence)
   const limitations = [
     '网页版不能读取系统代理/PAC、本机 DNS 配置、CA 证书库、Claude Code 安装状态或 CLI 登录状态。',
     'Claude 官方服务检测使用浏览器 no-cors 请求，无法读取 HTTP 状态或内容，不能确认接口可用。',
@@ -76,22 +87,42 @@ export async function scanEnvironment(opts: ScanOptions): Promise<Report> {
   recommendations.push(...limitations)
 
   return {
-    schema_version: '1.0.0',
-    tool_version: '0.2.0-web',
-    rules_version: '2026.07.04-web',
+    schema_version: '2.0.0',
+    tool_version: '0.3.0-web',
+    rules_version: '2026.11.30-web',
     generated_at: new Date().toISOString(),
     duration_ms: Date.now() - started,
     platform,
     routes,
     checks,
-    compatibility_score: scores.compatibility_score,
-    region_exposure_score: scores.region_exposure_score,
-    coverage: scores.coverage,
+    coverage: calculateCoverage(checks),
     evidence,
     recommendations,
     privacy_redactions: ['API Key、代理密码、本机文件不会被网页读取或写入报告。'],
-    metadata: { mode: 'standalone-web', limitations, legacy_score_notice: 'compatibility_score 和 region_exposure_score 是旧版启发式指数，不是概率，不能用于判断账号或平台风控；界面已停止展示。' }
+    metadata: { mode: 'standalone-web', limitations }
   }
+}
+
+async function publicWebSocketCheck(timeoutMs: number): Promise<Check> {
+  const started = Date.now()
+  const host = 'ws.postman-echo.com'
+  return await new Promise(resolve => {
+    let done = false
+    let ws: WebSocket | undefined
+    const finish = (ok: boolean, detail: string) => {
+      if (done) return
+      done = true
+      window.clearTimeout(timer)
+      try { ws?.close() } catch { /* 已关闭 */ }
+      resolve(check('websocket.public', 'websocket', '公共 WebSocket 握手', ok ? 'pass' : 'warn', detail + ' 该测试只涉及浏览器与第三方服务，不能证明 Claude 或本地客户端连通。', 5, true, host, {}, Date.now() - started))
+    }
+    const timer = window.setTimeout(() => finish(false, '公共服务连接超时。'), timeoutMs)
+    try {
+      ws = new WebSocket('wss://' + host + '/raw')
+      ws.onopen = () => finish(true, '已与 Postman 公共服务建立 WebSocket 连接。')
+      ws.onerror = () => finish(false, '未能连接 Postman 公共服务。')
+    } catch { finish(false, '无法创建公共 WebSocket 连接。') }
+  })
 }
 
 function collectPlatform(): Record<string, unknown> {
@@ -119,9 +150,7 @@ function collectPlatform(): Record<string, unknown> {
 }
 
 function browserProfileCheck(platform: Record<string, unknown>): Check {
-  const cn = mainlandSignals(platform)
-  const us = targetSignals(platform)
-  return check('browser.region_profile', 'system', '浏览器地区设置（仅供参考）', 'unknown', '已读取浏览器语言和时区设置；这些设置不能证明实际所在地，也不能判断账号风控。', 20, true, 'browser Intl/Navigator', { mainland_device_signals: cn, target_device_signals: us, platform })
+  return check('browser.settings', 'system', '浏览器设置', 'pass', '已读取浏览器配置的语言和时区。', 0, true, 'browser Intl/Navigator', { locale: platform.locale, timezone: platform.timezone })
 }
 
 async function createSession(probe: string): Promise<ProbeSession> {
@@ -139,16 +168,56 @@ async function observeProbe(probe: string, token: string): Promise<Observe> {
 }
 
 function routeFromObserve(o: Observe, name: string, source: string): Route {
-  return { name, public_ip: o.ip || '', country: o.country || '', country_code: o.country_code || o.countryCode || '', asn: asn(o.asn), organization: o.organization || '', source, websocket: 'unknown', tls: o.tls || {} }
+  return { name, public_ip: o.ip && isPublicAddress(o.ip) ? o.ip : '', country: o.country || '', country_code: o.country_code || o.countryCode || '', asn: asn(o.asn), organization: o.organization || '', source, websocket: 'unknown', tls: o.tls || {} }
 }
 
-async function publicFallback(): Promise<Route> {
-  const r = await fetch('https://ipwho.is/?_=' + Date.now(), { cache: 'no-store' })
-  if (!r.ok) throw new Error('HTTP ' + r.status)
-  const j = await r.json()
-  if (j.success === false) throw new Error(j.message || 'ipwho.is failed')
-  const c = j.connection || {}
-  return { name: 'public-fallback', public_ip: j.ip || '', country: j.country || '', country_code: j.country_code || '', asn: asn(c.asn), organization: c.org || c.isp || '', source: 'ipwho.is', websocket: 'unknown' }
+async function publicFallback(timeoutMs: number, onProgress: (message: string) => void): Promise<{ route: Route; failures: string[] }> {
+  const services = [
+    { name: 'api64.ipify.org', url: 'https://api64.ipify.org?format=json', json: true },
+    { name: 'api.ipify.org', url: 'https://api.ipify.org?format=json', json: true },
+    { name: 'icanhazip.com', url: 'https://icanhazip.com/', json: false },
+  ]
+  const failures: string[] = []
+  for (const service of services) {
+    onProgress('正在查询公开出口：' + service.name + (failures.length ? '；前面失败：' + failures.join('、') : ''))
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const response = await fetch(service.url, { cache: 'no-store', signal: controller.signal })
+      if (!response.ok) throw new Error('HTTP ' + response.status)
+      const ip = String(service.json ? (await response.json()).ip || '' : await response.text()).trim()
+      if (!isIPAddress(ip) || !isPublicAddress(ip)) throw new Error('未返回有效的公网 IP')
+      return { route: { name: 'public-fallback', public_ip: ip, source: service.name, websocket: 'unknown' }, failures }
+    } catch (err) {
+      failures.push(service.name + '：' + (err instanceof Error && err.name === 'AbortError' ? '超时' : errorText(err)))
+    } finally { window.clearTimeout(timer) }
+  }
+  throw new Error(failures.join('；'))
+}
+
+function isIPAddress(ip: string): boolean {
+  if (ip.includes(':')) {
+    try { return new URL('http://[' + ip + ']/').hostname.startsWith('[') } catch { return false }
+  }
+  const parts = ip.split('.')
+  return parts.length === 4 && parts.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+}
+
+function isPublicAddress(ip: string): boolean {
+  if (!isIPAddress(ip)) return false
+  if (ip.includes(':')) {
+    // Global-unicast only; IPv4-mapped and documentation prefixes remain unknown.
+    const canonical = new URL('http://[' + ip + ']/').hostname.slice(1, -1).toLowerCase()
+    const first = parseInt(canonical.split(':')[0] || '0', 16)
+    return first >= 0x2000 && first <= 0x3fff && !canonical.startsWith('2001:db8:') && canonical !== '2001:db8::'
+  }
+  const [a, b, c] = ip.split('.').map(Number)
+  return !(a === 0 || a === 10 || a === 127 || a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
+    (a === 203 && b === 0 && c === 113))
 }
 
 async function websocketCheck(probe: string, token: string, httpIP: string | undefined, timeoutMs: number): Promise<{ check: Check; ip?: string }> {
@@ -175,23 +244,29 @@ function openWS(url: string): Promise<unknown> {
 }
 
 async function dnsCheck(probe: string, session: ProbeSession, timeoutMs: number): Promise<Check> {
-  if (!session.dns_name) return unknown('dns.web_probe', 'dns', 'DNS 解析出口观察', 'Probe 没有返回一次性 DNS 名称。', 10, probe)
+  const dnsName = String(session.dns_name || '').trim().replace(/\.$/, '')
+  if (!dnsName || dnsName.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(dnsName)) return unknown('dns.web_probe', 'dns', 'DNS 解析出口观察', 'Probe 未返回有效的一次性 DNS 名称，无法观察 DNS 解析器。', 10, probe)
   try {
-    triggerDNS(session.dns_name)
-    await sleep(900)
-    const r = await withTimeout(fetch(probe + '/v1/session/' + encodeURIComponent(session.token) + '/dns', { cache: 'no-store' }), timeoutMs, 'DNS 观察超时')
-    if (!r.ok) throw new Error('HTTP ' + r.status)
-    const j = await r.json() as DNSObserve
-    const observed = Boolean(j.observed && j.resolver_ip)
-    const status: Status = observed ? 'pass' : 'unknown'
-    return check('dns.web_probe', 'dns', 'DNS 解析出口观察', status, observed ? '权威 DNS 看到解析器出口：' + j.resolver_ip + ' ' + (j.country_code || '') : '权威 DNS 没有收到本次浏览器触发的解析记录。', 10, observed, probe, j as Record<string, unknown>)
+    triggerDNS(dnsName)
+    const deadline = Date.now() + timeoutMs
+    let last: DNSObserve = {}
+    while (Date.now() < deadline) {
+      await sleep(Math.min(400, Math.max(0, deadline - Date.now())))
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) break
+      const r = await withTimeout(fetch(probe + '/v1/session/' + encodeURIComponent(session.token) + '/dns', { cache: 'no-store' }), remaining, 'DNS 观察超时')
+      if (!r.ok) throw new Error('HTTP ' + r.status)
+      last = await withTimeout(r.json(), Math.max(1, deadline - Date.now()), 'DNS 观察超时') as DNSObserve
+      if (last.observed && last.resolver_ip) return check('dns.web_probe', 'dns', 'DNS 解析出口观察', 'pass', '权威 DNS 看到解析器出口：' + last.resolver_ip + ' ' + (last.country_code || ''), 10, true, probe, last as Record<string, unknown>)
+    }
+    return unknown('dns.web_probe', 'dns', 'DNS 解析出口观察', '等待期间未观察到解析记录；请检查 Probe 域名和权威 DNS 配置。', 10, probe)
   } catch (err) {
     return unknown('dns.web_probe', 'dns', 'DNS 解析出口观察', 'DNS 观察失败：' + errorText(err), 10, probe)
   }
 }
 
 function triggerDNS(name: string) {
-  const host = name.replace(/.$/, '')
+  const host = name.replace(/\.$/, '')
   const link = document.createElement('link')
   link.rel = 'dns-prefetch'
   link.href = '//' + host
@@ -226,46 +301,10 @@ function classifyIP(s: string): { category: string; reason: string } {
   return { category: 'unknown', reason: '没有足够信息确定 IP 类型' }
 }
 
-function calculateScore(checks: Check[], routes: Route[], platform: Record<string, unknown>, evidence: Evidence[]) {
-  let total = 0, known = 0, earned = 0
-  for (const c of checks) {
-    total += c.weight
-    if (c.status === 'unknown') continue
-    known += c.weight
-    if (c.status === 'pass') earned += c.weight
-    if (c.status === 'warn') earned += c.weight * 0.55
-  }
-  let compatibility = known ? Math.round(earned / known * 100) : 0
-  let risk = 0
-  const route = routes[0]
-  if (route?.country_code?.toUpperCase() === 'CN') {
-    risk += 55
-    evidence.push({ kind: 'observed', message: 'IP 查询来源将出口归属标记为中国大陆；这不能证明实际所在地。', impact: 55, confidence: 'low', check_id: 'route.web_probe' })
-  }
-  const cn = mainlandSignals(platform)
-  if (cn.length) {
-    risk += 45
-    evidence.push({ kind: 'observed', message: '浏览器语言或时区包含相关设置；无法证明实际所在地。', impact: 45, confidence: 'low', check_id: 'browser.region_profile' })
-  }
-  if (checks.find(c => c.id === 'dns.web_probe')?.status === 'fail') risk += 25
-  if (checks.find(c => c.id === 'egress.ip_type')?.status === 'fail') risk += 20
-  return { compatibility_score: clamp(compatibility), region_exposure_score: clamp(risk), coverage: clamp(total ? Math.round(known / total * 100) : 0) }
-}
-
-function mainlandSignals(p: Record<string, unknown>) {
-  const text = [p.timezone, p.utc_offset, p.locale, p.system_locale, ...(Array.isArray(p.user_languages) ? p.user_languages : [])].join(' ').toLowerCase()
-  const out = []
-  if (text.includes('asia/shanghai') || text.includes('+08:00')) out.push('时区或 UTC 偏移包含中国大陆常见设置；该偏移也被其他地区使用')
-  if (/(zh-cn|zh_cn|zh-hans-cn|zh_hans_cn|zh-hans|simplified|chs)/.test(text)) out.push('浏览器语言/地区包含中国大陆标记')
-  return out
-}
-
-function targetSignals(p: Record<string, unknown>) {
-  const text = [p.timezone, p.utc_offset, p.locale, p.system_locale, ...(Array.isArray(p.user_languages) ? p.user_languages : [])].join(' ').toLowerCase()
-  const out = []
-  if (text.includes('en-us')) out.push('语言/地区包含 en-US')
-  if (text.includes('america/') || /-(04|05|06|07|08|09|10):00/.test(text)) out.push('时区或 UTC 偏移接近美国常见设置')
-  return out
+function calculateCoverage(checks: Check[]) {
+  const total = checks.reduce((sum, c) => sum + c.weight, 0)
+  const observed = checks.reduce((sum, c) => sum + (c.status === 'unknown' ? 0 : c.weight), 0)
+  return total ? Math.round(observed * 100 / total) : 0
 }
 
 function check(id: string, category: string, title: string, status: Status, summary: string, weight: number, observed: boolean, source?: string, evidence?: Record<string, unknown>, duration_ms?: number): Check {

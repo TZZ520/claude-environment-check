@@ -34,6 +34,7 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+      - run: node --experimental-strip-types --test frontend/tests/diagnostics.test.mjs
       - run: go test ./...
       - run: go vet ./...
       - run: go build ./cmd/claude-env-check ./cmd/probe-server
@@ -54,6 +55,9 @@ jobs:
       - name: 构建桌面资源
         run: npm ci && npm run build
         working-directory: frontend
+      - name: 构建本机网页资源
+        run: npm ci && npm run build
+        working-directory: web
       - run: go install golang.org/x/vuln/cmd/govulncheck@latest
       - id: govuln_default
         run: govulncheck ./...
@@ -61,6 +65,6 @@ jobs:
         run: govulncheck -tags=desktop,production ./...
       - run: npm audit --audit-level=high
         working-directory: frontend
-      - run: npm ci && npm audit --audit-level=high
+      - run: npm audit --audit-level=high
         working-directory: web
 

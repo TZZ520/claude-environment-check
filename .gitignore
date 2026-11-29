@@ -11,3 +11,5 @@
 .DS_Store
 
 /dist-release/
+/.playwright-cli/
+/.playwright-mcp/

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="local-session" content="{{.Token}}"><title>Claude 本机环境检测</title>
+<style>
+:root{font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:#e6efff;background:#081122}*{box-sizing:border-box}body{margin:0}main{max-width:1040px;margin:auto;padding:28px}.panel{background:#101e36;border:1px solid #293e60;border-radius:16px;padding:20px;margin:16px 0}h1,h2{margin:.2em 0}.lead,.muted{color:#b9c9e2}button,select,input{font:inherit}button{background:#238bd1;color:white;border:0;border-radius:9px;padding:10px 18px;cursor:pointer}button:disabled{opacity:.55}select,input{background:#091728;color:#eef;border:1px solid #405779;border-radius:6px;padding:6px}label{display:inline-block;margin:8px 20px 8px 0}.status{padding:10px;background:#172941;border-radius:8px}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #30405d;text-align:left;vertical-align:top;padding:9px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}details{margin-top:6px}small{color:#a8b8d1}.pass{color:#83dfac}.warn{color:#ffd07a}.fail{color:#ff9e9e}.unknown{color:#b7c5d8}@media(max-width:640px){main{padding:14px}table,tbody,tr,td,th{display:block}thead{display:none}td{border:0;padding:3px}tr{border-bottom:1px solid #30405d;padding:10px 0}}
+</style></head><body><main>
+<h1>Claude 本机环境检测</h1>
+<p class="lead">这是由你在本机主动启动的网页，检测请求由本机程序执行。它与 GitHub 的公开网页是两个入口。</p>
+<section class="panel"><h2>开始检测</h2>
+<p>点击后会检查本机设置，并连接 Anthropic 和第三方 DNS、WebSocket 或公网 IP 服务；这些服务可看到对应请求的网络来源。不会读取 API Key 或运行 Claude doctor。</p>
+<label>检查路径 <select id="profile"><option value="all">直连和环境代理</option><option value="direct">只检查直连</option><option value="system-proxy">只检查环境代理</option></select></label>
+<label>单项超时 <select id="timeout"><option value="5">5 秒</option><option value="8" selected>8 秒</option><option value="12">12 秒</option><option value="15">15 秒</option></select></label>
+<label><input type="checkbox" id="fallback" checked> 使用公开公网 IP 备用服务</label>
+<p><button id="scan" type="button">开始本机检测</button></p>
+<div id="state" class="status" role="status">尚未开始。关闭启动窗口会停止本机网页服务。</div>
+</section>
+<section class="panel"><h2>如何理解结果</h2><p class="muted">结果只代表本程序各次请求的观察；不同目标可能使用不同网络路径，不能证明 Claude 实际请求使用同一路径。无公网 Probe 时，不会显示 Probe 观察到的 DNS 解析器和 TLS 指纹。检测覆盖率不是账号安全概率。</p></section>
+<section class="panel" id="results" hidden><h2>检测结果</h2><div id="summary"></div><h3>路径观察</h3><div id="routes"></div><h3>各项检查</h3><table><thead><tr><th>状态</th><th>项目与说明</th><th>来源</th></tr></thead><tbody id="checks"></tbody></table><p><small>报告可包含设备和网络信息，分享前请检查。</small></p></section>
+</main><script>
+const token=document.querySelector('meta[name="local-session"]').content;
+const el=id=>document.getElementById(id);
+const labels={pass:'已观察',warn:'需留意',fail:'失败',unknown:'无法判断'};
+function text(tag,value,cls){const n=document.createElement(tag);n.textContent=value==null?'':String(value);if(cls)n.className=cls;return n}
+function render(r){
+ el('results').hidden=false;el('summary').textContent='覆盖率：'+Number(r.coverage||0)+'% · 耗时：'+(Number(r.duration_ms||0)/1000).toFixed(1)+' 秒 · '+(r.checks||[]).length+' 项检查';
+ el('routes').replaceChildren();for(const x of r.routes||[]){const box=text('p',(x.name==='direct'?'直连':x.name==='environment'?'环境代理':x.name||'路径')+'：'+(x.public_ip||'公网出口未确认')+'；来源：'+(x.source||'未知')+(x.proxy?'；检测到代理：'+x.proxy:'')+(x.error?'；说明：'+x.error:''));el('routes').append(box)}
+ if(!(r.routes||[]).length)el('routes').append(text('p','没有可展示的路径观察。'));
+ el('checks').replaceChildren();for(const c of r.checks||[]){const tr=document.createElement('tr');const status=c.status in labels?c.status:'unknown';tr.append(text('td',labels[status],status));const detail=document.createElement('td');detail.append(text('strong',c.title||c.id),text('div',c.summary));if(c.evidence&&Object.keys(c.evidence).length){const d=document.createElement('details');d.append(text('summary','查看本项证据'),text('pre',JSON.stringify(c.evidence,null,2)));detail.append(d)}tr.append(detail,text('td',c.source||'未提供'));el('checks').append(tr)}
+}
+el('scan').addEventListener('click',async()=>{const button=el('scan');button.disabled=true;el('state').textContent='正在连接本机检测核心并检查网络，请稍候……';
+ try{const response=await fetch('/api/scan',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Scan-Token':token},body:JSON.stringify({profile:el('profile').value,timeout_seconds:Number(el('timeout').value),public_fallback:el('fallback').checked})});if(!response.ok)throw new Error(await response.text());render(await response.json());el('state').textContent='检测已完成。请逐项查看失败、警告和无法判断的原因。'}catch(e){el('state').textContent='检测未完成：'+String(e instanceof Error?e.message:e)}finally{button.disabled=false}});
+</script></body></html>

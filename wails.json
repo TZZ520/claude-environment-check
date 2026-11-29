@@ -7,6 +7,6 @@
   "frontend:dev:watcher": "npm run dev",
   "frontend:dev:serverUrl": "auto",
   "author": { "name": "Community", "email": "" },
-  "info": { "companyName": "Community", "productName": "Claude Environment Check (Unofficial)", "productVersion": "0.2.0", "copyright": "Apache-2.0" }
+  "info": { "companyName": "Community", "productName": "Claude Environment Check (Unofficial)", "productVersion": "0.3.0", "copyright": "Apache-2.0" }
 }
 
